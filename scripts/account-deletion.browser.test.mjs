@@ -32,7 +32,7 @@ test('account deletion: public instructions, explicit password/ack, retry, actua
   const unexpected = [], pageErrors = [], deletionRequests = [];
   let identity, observer, accepted = false;
   try {
-    await context.addInitScript(() => { if (location.protocol.startsWith('http')) localStorage.setItem('livestar-locale', 'en'); });
+    await context.addInitScript(() => { if (location.protocol.startsWith('http') && !localStorage.getItem('livestar-locale')) localStorage.setItem('livestar-locale', 'en'); });
     await context.route('**/*', route => {
       const current = new URL(route.request().url());
       if (['http:', 'https:'].includes(current.protocol) && !loopback.has(current.hostname.toLowerCase())) {
@@ -120,6 +120,13 @@ test('account deletion: public instructions, explicit password/ack, retry, actua
     await page.reload();
     await expect(page.getByTestId('account-deletion-sign-in')).toBeVisible();
     await expect(page.getByTestId('account-deletion-form')).toHaveCount(0);
+    await page.setViewportSize({ width: 320, height: 780 });
+    await page.evaluate(() => localStorage.setItem('livestar-locale', 'ar'));
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'طلب حذف حساب LiveStar', exact: true })).toBeVisible();
+    await expect(page.getByTestId('account-deletion-sign-in')).toHaveText('تسجيل الدخول لطلب الحذف');
+    assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
+    assert.ok(await page.getByTestId('account-deletion-page').evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'Arabic deletion content fits its card at a narrow mobile viewport.');
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(unexpected, []);
   } finally {
