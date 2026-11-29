@@ -103,6 +103,10 @@ class LiveStarBrowserView(
                 result.error("DISPOSED", "The browser has closed.", null)
                 return@setMethodCallHandler
             }
+            if (rendererGone && call.method != "state") {
+                result.error("RENDERER_GONE", "Use Retry to recreate the browser.", null)
+                return@setMethodCallHandler
+            }
             try {
                 when (call.method) {
                     "state" -> result.success(state())
@@ -245,7 +249,7 @@ class LiveStarBrowserView(
 
         override fun onPermissionRequest(request: PermissionRequest) {
             val known = setOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE, PermissionRequest.RESOURCE_AUDIO_CAPTURE)
-            if (disposed || pendingMedia != null || !policy.isTrusted(request.origin.toString())
+            if (disposed || rendererGone || pendingMedia != null || !policy.isTrusted(request.origin.toString())
                 || !policy.isTrusted(currentUrl) || request.resources.isEmpty()
                 || request.resources.any { it !in known }) {
                 request.deny()
@@ -287,7 +291,7 @@ class LiveStarBrowserView(
             params: WebChromeClient.FileChooserParams
         ): Boolean {
             cancelPhoto()
-            if (!policy.isTrusted(currentUrl)) {
+            if (disposed || rendererGone || !policy.isTrusted(currentUrl)) {
                 callback.onReceiveValue(null)
                 return true
             }
@@ -316,7 +320,7 @@ class LiveStarBrowserView(
         }
 
         override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
-            if (customView != null || disposed) {
+            if (customView != null || disposed || rendererGone) {
                 callback.onCustomViewHidden()
                 return
             }
