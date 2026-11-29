@@ -17,9 +17,19 @@ typedef BrowserBuilder = Widget Function(
   void Function(int) onCreated,
 );
 
+const bool defaultAiHostEnabled = bool.fromEnvironment(
+  'LIVESTAR_AI_HOST_ENABLED',
+  defaultValue: !kReleaseMode,
+);
+
 class LiveStarApp extends StatefulWidget {
-  const LiveStarApp({super.key, this.browserBuilder});
+  const LiveStarApp({
+    super.key,
+    this.browserBuilder,
+    this.aiHostEnabled = defaultAiHostEnabled,
+  });
   final BrowserBuilder? browserBuilder;
+  final bool aiHostEnabled;
 
   @override
   State<LiveStarApp> createState() => _LiveStarAppState();
@@ -52,6 +62,7 @@ class _LiveStarAppState extends State<LiveStarApp> {
           locale: _locale,
           onLocale: (value) => setState(() => _locale = value),
           browserBuilder: widget.browserBuilder,
+          aiHostEnabled: widget.aiHostEnabled,
         ),
       );
 }
@@ -62,10 +73,12 @@ class LiveStarBrowser extends StatefulWidget {
     required this.locale,
     required this.onLocale,
     this.browserBuilder,
+    this.aiHostEnabled = defaultAiHostEnabled,
   });
   final Locale locale;
   final ValueChanged<Locale> onLocale;
   final BrowserBuilder? browserBuilder;
+  final bool aiHostEnabled;
 
   @override
   State<LiveStarBrowser> createState() => _LiveStarBrowserState();
@@ -87,11 +100,14 @@ class _LiveStarBrowserState extends State<LiveStarBrowser> {
   String t(String ar, String en) => widget.locale.languageCode == 'ar' ? ar : en;
   String get _path => _config.pathOf(_currentUrl);
   bool get _hosting => _config.isHostingPath(_currentUrl);
+  List<String> get _destinations => widget.aiHostEnabled
+      ? const ['/', '/go-live', '/ai-host', '/profile']
+      : const ['/', '/go-live', '/profile'];
   int get _selectedIndex {
     if (_path == '/go-live') return 1;
-    if (_path == '/ai-host') return 2;
+    if (widget.aiHostEnabled && _path == '/ai-host') return 2;
     if (_path == '/profile' || _path == '/settings' || _path.startsWith('/u/')) {
-      return 3;
+      return widget.aiHostEnabled ? 3 : 2;
     }
     return 0;
   }
@@ -232,10 +248,17 @@ class _LiveStarBrowserState extends State<LiveStarBrowser> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('LiveStar'),
-        content: Text(t(
-          'تطبيق متصل بمنصة LiveStar: المشاهدة والبث والهدايا DU والبروفايل والإدارة حسب صلاحيات الحساب. تحتاج الخدمات إلى الإنترنت. تشغيل المقدّمة الافتراضية تجريبي ويحتاج ذاكرة كافية وبقاء التطبيق ظاهرًا؛ لا يضمن التشغيل ٢٤ ساعة.',
-          'Connected to LiveStar for watching, broadcasting, DU gifts, profiles and authorized administration. Internet access is required. The virtual host is experimental, needs sufficient memory and must remain in the foreground; 24-hour operation is not guaranteed.',
-        )),
+        content: Text([
+          t(
+            'تطبيق متصل بمنصة LiveStar: المشاهدة والبث والهدايا DU والبروفايل والإدارة حسب صلاحيات الحساب. تحتاج الخدمات إلى الإنترنت.',
+            'Connected to LiveStar for watching, broadcasting, DU gifts, profiles and authorized administration. Internet access is required.',
+          ),
+          if (widget.aiHostEnabled)
+            t(
+              'تشغيل المقدّمة الافتراضية تجريبي ويحتاج ذاكرة كافية وبقاء التطبيق ظاهرًا؛ لا يضمن التشغيل ٢٤ ساعة.',
+              'The virtual host is experimental, needs sufficient memory and must remain in the foreground; 24-hour operation is not guaranteed.',
+            ),
+        ].join(' ')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -362,12 +385,13 @@ class _LiveStarBrowserState extends State<LiveStarBrowser> {
               : NavigationBar(
                   selectedIndex: _selectedIndex,
                   onDestinationSelected: (index) => _navigate(
-                    const ['/', '/go-live', '/ai-host', '/profile'][index],
+                    _destinations[index],
                   ),
                   destinations: [
                     NavigationDestination(icon: const Icon(Icons.explore_outlined), selectedIcon: const Icon(Icons.explore), label: t('اكتشف', 'Discover')),
                     NavigationDestination(icon: const Icon(Icons.videocam_outlined), selectedIcon: const Icon(Icons.videocam), label: t('ابدأ بثًا', 'Go live')),
-                    NavigationDestination(icon: const Icon(Icons.auto_awesome_outlined), selectedIcon: const Icon(Icons.auto_awesome), label: t('ليان', 'Layan')),
+                    if (widget.aiHostEnabled)
+                      NavigationDestination(icon: const Icon(Icons.auto_awesome_outlined), selectedIcon: const Icon(Icons.auto_awesome), label: t('ليان', 'Layan')),
                     NavigationDestination(icon: const Icon(Icons.person_outline_rounded), selectedIcon: const Icon(Icons.person), label: t('حسابي', 'Profile')),
                   ],
                 ),

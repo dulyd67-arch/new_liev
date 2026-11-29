@@ -27,6 +27,7 @@ android {
             // The owner's upload key must stay outside source control.
             // Release signing is intentionally not configured.
             isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
     testOptions { unitTests.isReturnDefaultValues = true }

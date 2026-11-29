@@ -31,7 +31,8 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
-  Widget app() => LiveStarApp(
+  Widget app({bool aiHostEnabled = defaultAiHostEnabled}) => LiveStarApp(
+        aiHostEnabled: aiHostEnabled,
         browserBuilder: (key, parameters, onCreated) =>
             _FakeBrowser(key: key, onCreated: onCreated),
       );
@@ -59,6 +60,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('mobile-retry')), findsNothing);
     expect(calls.where((call) => call.method == 'state').length, greaterThan(firstCount));
+  });
+
+  testWidgets('disabled AI feature keeps three destinations and the profile route', (tester) async {
+    tester.binding.platformDispatcher.localeTestValue = const Locale('en');
+    addTearDown(tester.binding.platformDispatcher.clearLocaleTestValue);
+    await tester.pumpWidget(app(aiHostEnabled: false));
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationDestination), findsNWidgets(3));
+    expect(find.text('Layan'), findsNothing);
+    await tester.tap(find.text('Profile'));
+    await tester.pumpAndSettle();
+    expect(calls.any((call) => call.method == 'navigate' && (call.arguments as Map)['path'] == '/profile'), isTrue);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    state['url'] = 'https://livestar-live-nitq.onrender.com/profile';
+    await tester.pumpWidget(app(aiHostEnabled: false));
+    await tester.pumpAndSettle();
+    expect(tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex, 2);
   });
 
   testWidgets('leaving a hosting page requires an explicit user decision', (tester) async {
