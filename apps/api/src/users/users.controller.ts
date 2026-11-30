@@ -18,7 +18,7 @@ export class UsersController {
   @ApiOperation({ summary: 'Search active public profiles; credentials and private profile fields are excluded.' })
   search(@Query(validateDto(SearchUsersDto)) query: SearchUsersDto) { return this.users.search(query.query, query.limit); }
 
-  @Get('me') @UseGuards(AuthGuard) @ApiBearerAuth()
+  @Get('me') @UseGuards(AuthGuard) @ApiBearerAuth() @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Read the authenticated account and its profile.' })
   me(@Req() request: AuthenticatedRequest) { return this.users.me(request.actor.userId); }
 
@@ -28,7 +28,7 @@ export class UsersController {
     return this.users.updateProfile(request.actor.userId, input);
   }
 
-  @Get('me/export') @UseGuards(AuthGuard) @ApiBearerAuth()
+  @Get('me/export') @UseGuards(AuthGuard) @ApiBearerAuth() @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Export your identity, profile, consent and follows data. Financial export is added with its modules.' })
   export(@Req() request: AuthenticatedRequest) { return this.users.exportIdentity(request.actor.userId); }
 

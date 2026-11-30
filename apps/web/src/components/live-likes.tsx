@@ -78,7 +78,7 @@ export function LiveLikeButton({ streamId, isLive, compact = false, className }:
       }
     };
     const load = async () => {
-      if (disposed) return;
+      if (disposed || document.hidden) return;
       if (polling) { pollAgain = true; return; }
       if (pollTimer) clearTimeout(pollTimer);
       polling = true; readController = new AbortController();
@@ -89,17 +89,17 @@ export function LiveLikeButton({ streamId, isLive, compact = false, className }:
       } catch { if (!disposed && current === generation.current) setFailure(value => value || 'load'); }
       finally {
         clearTimeout(timeout); polling = false;
-        if (!disposed && isLive) {
+        if (!disposed && isLive && !document.hidden) {
           if (pollAgain) { pollAgain = false; void load(); }
-          else pollTimer = setTimeout(() => void load(), document.hidden ? 10_000 : 3_000);
+          else pollTimer = setTimeout(() => void load(), 3_000);
         }
       }
     };
     flushRef.current = () => { if (uncertain.current) void flush(); else scheduleSend(true); };
     reloadRef.current = () => void load();
     const wake = () => {
+      if (pollTimer) clearTimeout(pollTimer);
       if (!document.hidden) void load();
-      else { if (pollTimer) clearTimeout(pollTimer); if (!polling && isLive) pollTimer = setTimeout(() => void load(), 10_000); }
     };
     document.addEventListener('visibilitychange', wake); void load();
     return () => {

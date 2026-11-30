@@ -2,7 +2,7 @@
   "name": "livestar",
   "version": "0.1.0",
   "private": true,
-  "description": "LiveStar — live video, PK battles, hearts and DU gifts",
+  "description": "LiveStar \u2014 live video, PK battles, hearts and DU gifts",
   "workspaces": [
     "apps/api",
     "apps/web",
@@ -44,15 +44,24 @@
     "test:profile:integration": "node --test scripts/profile.integration.test.mjs",
     "test:profile:browser": "node --test scripts/profile.browser.test.mjs",
     "test:admin:integration": "node --test scripts/admin.integration.test.mjs",
-    "test:admin:browser": "node --test scripts/admin.browser.test.mjs"
+    "test:admin:browser": "node --test scripts/admin.browser.test.mjs",
+    "test:web:unit": "tsx --test apps/web/test/*.test.ts",
+    "test:product:browser": "node --test scripts/product-upgrade.browser.test.mjs",
+    "test:prisma:config": "node --test scripts/prisma-config.test.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.0",
     "@types/node": "^22.18.0",
     "@types/pg": "^8.15.5",
     "pg": "^8.16.3",
-    "prisma": "6.19.0",
+    "prisma": "6.19.3",
     "tsx": "^4.20.6",
     "typescript": "~5.9.3"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "3.22.5",
+      "deepmerge-ts": "8.0.0"
+    }
   }
 }

@@ -27,9 +27,9 @@ export function useBattle(streamId: string | null, active = true) {
     let disposed = false; let pending = false; let again = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let controller: AbortController | null = null;
-    const schedule = () => { if (!disposed) timer = setTimeout(() => void load(), document.hidden ? 10_000 : 3_000); };
+    const schedule = () => { if (!disposed && !document.hidden) timer = setTimeout(() => void load(), 3_000); };
     const load = async () => {
-      if (disposed) return;
+      if (disposed || document.hidden) return;
       if (pending) { again = true; return; }
       if (timer) clearTimeout(timer);
       pending = true; controller = new AbortController();
@@ -40,12 +40,12 @@ export function useBattle(streamId: string | null, active = true) {
       } catch (cause) { if (!disposed) setError(cause); }
       finally {
         clearTimeout(timeout); pending = false;
-        if (!disposed) { setLoading(false); if (again) { again = false; void load(); } else schedule(); }
+        if (!disposed) { setLoading(false); if (again && !document.hidden) { again = false; void load(); } else schedule(); }
       }
     };
     const wake = () => {
+      if (timer) clearTimeout(timer);
       if (!document.hidden) void load();
-      else { if (timer) clearTimeout(timer); if (!pending) schedule(); }
     };
     const gift = (event: Event) => { if ((event as CustomEvent<{ streamId: string }>).detail?.streamId === streamId) void load(); };
     refreshRef.current = () => void load();
@@ -61,14 +61,18 @@ export function useBattle(streamId: string | null, active = true) {
   return { battle, serverNow, loading, error, refresh };
 }
 
-function useServerClock(serverNow: string | null | undefined) {
+function useServerClock(serverNow: string | null | undefined, running = true) {
   const [now, setNow] = useState(() => serverNow ? Date.parse(serverNow) : Date.now());
   useEffect(() => {
     const base = serverNow ? Date.parse(serverNow) : Date.now(); const received = performance.now();
     const update = () => setNow(base + performance.now() - received);
-    update(); const timer = setInterval(update, 250);
-    return () => clearInterval(timer);
-  }, [serverNow]);
+    const visibleUpdate = () => { if (!document.hidden) update(); };
+    update();
+    if (!running) return;
+    const timer = setInterval(visibleUpdate, 1000);
+    document.addEventListener('visibilitychange', visibleUpdate);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', visibleUpdate); };
+  }, [serverNow, running]);
   return now;
 }
 
@@ -79,7 +83,7 @@ function timeLeft(end: string | null, now: number) {
 
 export function PkScoreboard({ battle, serverNow, streamId, className }: { battle: BattleView | null; serverNow?: string | null; streamId?: string; className?: string }) {
   const { pick, locale } = useLocale();
-  const now = useServerClock(serverNow || battle?.serverNow);
+  const now = useServerClock(serverNow || battle?.serverNow, battle?.status === 'ACTIVE');
   if (!battle || !['ACTIVE', 'FINISHED'].includes(battle.status)) return null;
   const clock = timeLeft(battle.endsAt, now);
   const finished = battle.status === 'FINISHED';
@@ -128,7 +132,7 @@ export function PkHostControls({ streamId, isLive, battle, serverNow, onChange, 
   const inviteOperation = useRef<{ opponentStreamId: string; idempotencyKey: string } | null>(null);
   const activeMutation = useRef<AbortController | null>(null);
   const userId = user?.id;
-  const now = useServerClock(serverNow || invitationNow || battle?.serverNow);
+  const now = useServerClock(serverNow || invitationNow || battle?.serverNow, battle?.status === 'ACTIVE' || battle?.status === 'INVITED' || invitations.some(item => item.status === 'INVITED'));
   const occupied = battle?.status === 'ACTIVE' || (battle?.status === 'INVITED' && Date.parse(battle.invitationExpiresAt) > now);
   const incoming = [...new Map([...(battle?.status === 'INVITED' ? [battle] : []), ...invitations].map(item => [item.id, item])).values()].filter(item => item.guest.streamId === streamId && item.inviterId !== userId && item.status === 'INVITED' && Date.parse(item.invitationExpiresAt) > now);
   const outgoing = battle?.status === 'INVITED' && battle.inviterId === userId && Date.parse(battle.invitationExpiresAt) > now ? battle : null;
@@ -149,18 +153,18 @@ export function PkHostControls({ streamId, isLive, battle, serverNow, onChange, 
     if (!isLive || !userId) { setInvitations([]); return; }
     let disposed = false; let pending = false; let timer: ReturnType<typeof setTimeout> | undefined; let controller: AbortController | null = null;
     const load = async () => {
-      if (disposed || pending) return;
+      if (disposed || pending || document.hidden) return;
       if (timer) clearTimeout(timer); pending = true; controller = new AbortController();
       const timeout = setTimeout(() => controller?.abort(), 15_000);
       try {
         const data = await requestRef.current<BattleInvitations>('/battles/invitations', { signal: controller.signal });
         if (!disposed) { setInvitations(data.items); setInvitationNow(data.serverNow); setInvitationsError(false); }
       } catch { if (!disposed) setInvitationsError(true); }
-      finally { clearTimeout(timeout); pending = false; if (!disposed) timer = setTimeout(() => void load(), document.hidden ? 10_000 : 3_000); }
+      finally { clearTimeout(timeout); pending = false; if (!disposed && !document.hidden) timer = setTimeout(() => void load(), 3_000); }
     };
     const wake = () => {
+      if (timer) clearTimeout(timer);
       if (!document.hidden) void load();
-      else { if (timer) clearTimeout(timer); if (!pending) timer = setTimeout(() => void load(), 10_000); }
     };
     document.addEventListener('visibilitychange', wake); void load();
     return () => { disposed = true; controller?.abort(); if (timer) clearTimeout(timer); document.removeEventListener('visibilitychange', wake); };

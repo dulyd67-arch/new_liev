@@ -129,6 +129,52 @@ describe('production media configuration', () => {
 });
 
 describe('livestream authorization and genuine media state', () => {
+  it('measures room existence once per discovery page instead of once per stream', async () => {
+    const { service, db, media } = fixture();
+    const rows = [0, 1, 2].map(index => ({ ...record(), id: `20000000-0000-4000-8000-00000000000${index}`, livekitRoom: `room-${index}` }));
+    db.liveStream.findMany.mockResolvedValue(rows);
+    db.liveStream.findUniqueOrThrow.mockImplementation(async ({ where }: { where: { id: string } }) => rows.find(row => row.id === where.id)!);
+    media.rooms.mockResolvedValue(new Set(rows.map(row => row.livekitRoom)));
+
+    const result = await service.list({});
+
+    expect(media.rooms).toHaveBeenCalledTimes(1);
+    expect(media.rooms).toHaveBeenCalledWith(rows.map(row => row.livekitRoom));
+    expect(media.presence).toHaveBeenCalledTimes(3);
+    expect(result.items.map(item => item.id)).toEqual(rows.map(row => row.id));
+  });
+
+  it('bounds simultaneous discovery presence calls while retaining all available streams', async () => {
+    const { service, db, media } = fixture();
+    const rows = Array.from({ length: 9 }, (_, index) => ({ ...record(), id: `20000000-0000-4000-8000-00000000000${index}`, livekitRoom: `room-${index}` }));
+    db.liveStream.findMany.mockResolvedValue(rows);
+    db.liveStream.findUniqueOrThrow.mockImplementation(async ({ where }: { where: { id: string } }) => rows.find(row => row.id === where.id)!);
+    media.rooms.mockResolvedValue(new Set(rows.map(row => row.livekitRoom)));
+    let active = 0, maximum = 0;
+    media.presence.mockImplementation(async () => {
+      active += 1; maximum = Math.max(maximum, active);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      active -= 1;
+      return { viewerCount: 3, publisherConnected: true, publisherHasTracks: true };
+    });
+
+    const result = await service.list({});
+
+    expect(maximum).toBe(4);
+    expect(media.presence).toHaveBeenCalledTimes(9);
+    expect(result.items).toHaveLength(9);
+  });
+
+  it('does not turn a failed batch room observation into evidence that streams ended', async () => {
+    const { service, db, media } = fixture();
+    media.rooms.mockRejectedValue(new Error('Temporary provider outage.'));
+
+    expect((await service.list({})).items).toEqual([]);
+    expect(media.rooms).toHaveBeenCalledTimes(1);
+    expect(media.presence).not.toHaveBeenCalled();
+    expect(db.liveStream.updateMany).not.toHaveBeenCalled();
+  });
+
   it('filters the creator in the database before the discovery limit and preserves other filters', async () => {
     const { service, db } = fixture();
     const result = await service.list({ creatorId: ownerId, category: 'chat', query: '  broadcaster  ' });

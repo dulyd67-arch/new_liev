@@ -93,11 +93,11 @@ export class StreamsService {
     };
   }
 
-  private async view(stream: StreamRecord): Promise<StreamView> {
+  private async view(stream: StreamRecord, measuredRooms?: ReadonlySet<string>): Promise<StreamView> {
     const result = this.baseView(stream);
     if (!['LIVE', 'SCHEDULED'].includes(stream.status)) return result;
     try {
-      const rooms = await this.livekit.rooms([stream.livekitRoom]);
+      const rooms = measuredRooms ?? await this.livekit.rooms([stream.livekitRoom]);
       if (!rooms.has(stream.livekitRoom)) {
         if (stream.status === 'SCHEDULED' && Date.now() - stream.createdAt.getTime() < 180_000) {
           return this.baseView(await this.database.liveStream.findUniqueOrThrow({ where: { id: stream.id }, include: streamInclude }));
@@ -131,10 +131,23 @@ export class StreamsService {
       },
       orderBy: { startedAt: 'desc' }, take: 24, include: streamInclude,
     });
-    const views = await Promise.all(records.map(async stream => {
-      if (stream.creator.status !== 'ACTIVE') { await this.stopInactiveCreator(stream); return null; }
-      return this.view(stream);
-    }));
+    // Discovery polls are shared by many viewers. A single room-list request
+    // covers the complete bounded page; issuing one per tile needlessly
+    // multiplies management API traffic. Presence remains measured separately
+    // and view() still rechecks current account/stream state after provider I/O.
+    const active = records.filter(stream => stream.creator.status === 'ACTIVE');
+    let measuredRooms: ReadonlySet<string> | null = null;
+    if (active.length) {
+      try { measuredRooms = await this.livekit.rooms(active.map(stream => stream.livekitRoom)); }
+      catch { /* An unavailable provider must not masquerade as empty rooms. */ }
+    }
+    const views: Array<StreamView | null> = [];
+    for (let offset = 0; offset < records.length; offset += 4) {
+      views.push(...await Promise.all(records.slice(offset, offset + 4).map(async stream => {
+        if (stream.creator.status !== 'ACTIVE') { await this.stopInactiveCreator(stream); return null; }
+        return measuredRooms ? this.view(stream, measuredRooms) : null;
+      })));
+    }
     const items = views.filter((stream): stream is StreamView => !!stream && stream.status === 'LIVE' && stream.mediaAvailable && stream.publisherConnected);
     return { items, streamingEnabled: this.livekit.configured() };
   }

@@ -17,4 +17,10 @@ backups/
 __pycache__/
 *.pyc
 artifacts/
+*.tsbuildinfo
+*.p12
+*.jks
+*.keystore
+apps/mobile/android/.gradle/
+apps/mobile/android/local.properties
 

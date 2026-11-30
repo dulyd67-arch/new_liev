@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, HttpCode, Inject, Post, Req, Res, ServiceUnavailableException, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Header, HttpCode, Inject, Post, Req, Res, ServiceUnavailableException, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Request, Response } from 'express';
@@ -68,12 +68,17 @@ export class AuthController {
     return this.auth.login(dto.email, dto.password, 'MOBILE');
   }
 
-  @Post('refresh') @HttpCode(200) @ApiCookieAuth(COOKIE)
+  @Post('refresh') @HttpCode(200) @ApiCookieAuth(COOKIE) @Header('Cache-Control', 'no-store')
   async refresh(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     this.requireWebOrigin(request);
     try { return this.finishWeb(await this.auth.refresh(this.cookie(request), 'WEB'), response); }
     catch (error) {
-      response.clearCookie(COOKIE, { path: '/api/v1/auth', sameSite: 'strict', secure: this.config.environment === 'production' });
+      // An outage does not prove that a refresh token is invalid. Keep the
+      // browser's credential so a temporary database/provider failure can be
+      // retried; only an authentication rejection should remove it.
+      if (error instanceof UnauthorizedException) {
+        response.clearCookie(COOKIE, { path: '/api/v1/auth', sameSite: 'strict', secure: this.config.environment === 'production' });
+      }
       throw error;
     }
   }
@@ -97,7 +102,7 @@ export class AuthController {
     await this.auth.logout(request.actor);
   }
 
-  @Get('me') @UseGuards(AuthGuard) @ApiBearerAuth()
+  @Get('me') @UseGuards(AuthGuard) @ApiBearerAuth() @Header('Cache-Control', 'no-store')
   me(@Req() request: AuthenticatedRequest) { return request.actor; }
 
   @Post('password/forgot') @HttpCode(202) @Throttle({ default: { limit: 5, ttl: 60_000 } })

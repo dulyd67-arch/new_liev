@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { INestApplication, UnauthorizedException } from '@nestjs/common';
+import { INestApplication, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -102,5 +102,30 @@ describe('authentication transport and input boundaries', () => {
     const recovery = await request(app.getHttpServer()).post('/api/v1/auth/password/forgot').send({ email: user.email }).expect(202);
     expect(recovery.body).toEqual({ message: 'If an eligible account exists, an email will be sent.' });
     expect(JSON.stringify(recovery.body)).not.toContain(token);
+  });
+
+  it('retains a valid refresh cookie through temporary failures so the same browser can retry', async () => {
+    for (const failure of [new ServiceUnavailableException('Temporarily unavailable.'), new Error('Database connection interrupted.')]) {
+      auth.refresh.mockRejectedValueOnce(failure);
+      const failed = await request(app.getHttpServer()).post('/api/v1/auth/refresh')
+        .set('Origin', origin).set('Cookie', `livestar_refresh=${token}`)
+        .expect(failure instanceof ServiceUnavailableException ? 503 : 500);
+      expect(failed.headers['set-cookie']).toBeUndefined();
+      expect(failed.headers['cache-control']).toBe('no-store');
+
+      const retried = await request(app.getHttpServer()).post('/api/v1/auth/refresh')
+        .set('Origin', origin).set('Cookie', `livestar_refresh=${token}`).expect(200);
+      expect(retried.body.accessToken).toBe(result.accessToken);
+      expect(retried.headers['set-cookie']![0]!).toContain(`livestar_refresh=${token}`);
+    }
+  });
+
+  it('prevents storage of private account, permission and identity-export responses', async () => {
+    users.exportIdentity.mockResolvedValue({ account: user, following: [], followers: [] });
+    for (const path of ['/auth/me', '/users/me', '/users/me/export']) {
+      const response = await request(app.getHttpServer()).get('/api/v1' + path)
+        .set('Authorization', 'Bearer access.token.value').expect(200);
+      expect(response.headers['cache-control']).toBe('no-store');
+    }
   });
 });

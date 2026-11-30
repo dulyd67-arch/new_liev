@@ -26,7 +26,7 @@ assert.ok(['postgres:', 'postgresql:'].includes(database.protocol) && /test/i.te
   'Browser fixtures require an isolated test database.');
 const base = localEndpoint(process.env.LIVE_TEST_WEB_URL || 'http://localhost:3000', '');
 const api = localEndpoint(process.env.LIVE_TEST_API_URL || 'http://127.0.0.1:4001/api/v1', '/api/v1');
-const artifact = resolve(process.cwd(), 'artifacts');
+const artifact = resolve(process.cwd(), process.env.STUDIO_TEST_ARTIFACT_DIR || 'artifacts');
 mkdirSync(artifact, { recursive: true });
 const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
 const identity = { email: `studio-qa-${suffix}@integration.invalid`, password: `StudioFixture_${randomUUID().replaceAll('-', '')}!`, username: `studioqa_${suffix}` };
@@ -120,6 +120,7 @@ async function run() {
   await host.addStyleTag({ content: 'nextjs-portal { display: none !important; }' });
   await expect(host.getByTestId('studio-title')).toBeVisible();
   await expect(host.getByTestId('studio-start')).toBeDisabled();
+  await expect(host.getByTestId('studio-ai-host-link')).toHaveCount(0);
   assert.equal(await host.evaluate(() => document.documentElement.dir), 'rtl');
   assert.ok(await host.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
   assert.equal((await (await request('/streams/mine', observer.accessToken)).json()).stream, null);
@@ -161,6 +162,27 @@ async function run() {
   await host.setViewportSize({ width: 390, height: 844 });
   record('Arabic English and desktop mobile layouts fit viewport');
 
+  stage('failed activation releases the actual reserved room');
+  let rejectActivation = true;
+  await host.route('**/api/v1/streams/*/activate', route => {
+    if (!rejectActivation) return route.continue();
+    rejectActivation = false;
+    return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'Explicit local activation failure.' }) });
+  });
+  const rejectedActivation = host.waitForResponse(response => /\/api\/v1\/streams\/[^/]+\/activate$/.test(response.url()) && response.status() === 503, { timeout: 40000 });
+  await host.getByTestId('studio-start').click();
+  await rejectedActivation;
+  await expect(host.getByTestId('studio-preview')).toBeVisible({ timeout: 20000 });
+  await expect.poll(async () => (await (await request('/streams/mine', observer.accessToken)).json()).stream, { timeout: 15000 }).toBe(null);
+  const failedReservation = streamId;
+  assert.ok(failedReservation);
+  assert.equal((await (await request('/streams/' + failedReservation)).json()).status, 'ENDED');
+  assert.equal(await mediaEnabled(host, 'video'), false);
+  assert.equal(await mediaEnabled(host, 'audio'), false);
+  record('activation failure closes the actual reservation and capture devices, allowing a fresh start');
+  await host.getByTestId('studio-preview').click();
+  await expect(host.getByTestId('studio-start')).toBeEnabled();
+
   stage('publish actual local WebRTC');
   const activated = host.waitForResponse(response => /\/api\/v1\/streams\/[^/]+\/activate$/.test(response.url()) && response.request().method() === 'POST', { timeout: 40_000 });
   await host.getByTestId('studio-start').click();
@@ -188,14 +210,65 @@ async function run() {
   await expect.poll(() => mediaEnabled(host, 'audio')).toBe(true);
   await host.getByTestId('studio-camera').click();
   await expect.poll(() => mediaEnabled(host, 'video')).toBe(false);
+  await expect(guest.getByTestId('watch-video')).toHaveAttribute('data-video-active', 'false');
+  await expect(guest.getByRole('heading', { name: 'The host’s camera is paused', exact: true })).toBeVisible();
   await host.getByTestId('studio-camera').click();
   await expect.poll(() => mediaEnabled(host, 'video')).toBe(true);
+  await expect(guest.getByTestId('watch-video')).toHaveAttribute('data-video-active', 'true');
   await expect.poll(() => guest.getByTestId('watch-video').evaluate(video => video.videoWidth > 0 && video.getVideoPlaybackQuality().totalVideoFrames > 5), { timeout: 15_000 }).toBe(true);
   record('live camera and microphone controls affect real media tracks and video resumes');
+  stage('delayed chat snapshots and visibility-aware polling');
+  await host.bringToFront();
+  let releaseSnapshot;
+  let snapshotReady;
+  let snapshotFulfilled;
+  let holdSnapshot = true;
+  const waitingForSnapshot = new Promise(resolve => { snapshotReady = resolve; });
+  const releaseSnapshotPromise = new Promise(resolve => { releaseSnapshot = resolve; });
+  const snapshotFulfilledPromise = new Promise(resolve => { snapshotFulfilled = resolve; });
+  await host.route('**/api/v1/streams/' + streamId + '/messages', async route => {
+    if (!holdSnapshot || route.request().method() !== 'GET') return route.continue();
+    holdSnapshot = false;
+    const response = await route.fetch();
+    const oldSnapshot = await response.json();
+    snapshotReady();
+    await releaseSnapshotPromise;
+    await route.fulfill({ response, json: oldSnapshot });
+    snapshotFulfilled();
+  });
+  await Promise.race([waitingForSnapshot, new Promise((_, reject) => setTimeout(() => reject(new Error('Chat snapshot was not requested.')), 12000))]);
   const message = `Studio QA message ${suffix}`;
   await host.getByTestId('chat-input').fill(message);
   await host.getByTestId('chat-send').click();
+  await expect(host.getByRole('log').getByText(message, { exact: true })).toBeVisible();
+  releaseSnapshot();
+  await snapshotFulfilledPromise;
+  await host.waitForTimeout(700);
+  await expect(host.getByRole('log').getByText(message, { exact: true })).toBeVisible();
+  record('a delayed pre-send chat snapshot cannot erase a server-confirmed sent message');
+  stage('viewer receives chat after foreground resume');
+  await guest.bringToFront();
   await expect(guest.getByRole('log').getByText(message, { exact: true })).toBeVisible();
+  stage('hidden host chat pauses and resumes polling');
+  await host.bringToFront();
+  let chatRequests = 0;
+  host.on('request', request => {
+    if (request.method() === 'GET' && new URL(request.url()).pathname === '/api/v1/streams/' + streamId + '/messages') chatRequests++;
+  });
+  await host.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const hiddenChatRequests = chatRequests;
+  await host.waitForTimeout(5500);
+  assert.equal(chatRequests, hiddenChatRequests, 'Chat must not poll while hidden.');
+  await host.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect.poll(() => chatRequests, { timeout: 5000 }).toBeGreaterThan(hiddenChatRequests);
+  record('chat polling pauses while hidden and resumes on visibility without overlap');
+
   const detail = await (await request(`/streams/${streamId}`)).json();
   assert.equal(detail.status, 'LIVE'); assert.equal(detail.publisherConnected, true); assert.ok(detail.viewerCount >= 1);
   await expect.poll(async () => (await host.getByTestId('studio-viewers').textContent()).replace(/[٠-٩]/g, character => '٠١٢٣٤٥٦٧٨٩'.indexOf(character)), { timeout: 15_000 }).toBe(String(detail.viewerCount));
@@ -220,7 +293,8 @@ async function run() {
   await host.getByTestId('studio-end').click();
   await host.getByTestId('studio-confirm-end').click();
   await host.waitForURL(`${base}/`);
-  await expect(guest.getByRole('heading', { name: 'This moment has ended', exact: true })).toBeVisible({ timeout: 20_000 });
+  await guest.bringToFront();
+  await expect(guest.getByRole('heading', { name: 'This stream has ended', exact: true })).toBeVisible({ timeout: 20_000 });
   assert.equal((await (await request(`/streams/${streamId}`)).json()).status, 'ENDED');
   assert.equal(await mediaEnabled(host, 'video'), false);
   assert.equal(await mediaEnabled(host, 'audio'), false);
@@ -256,6 +330,7 @@ async function cleanup() {
 try { await run(); }
 catch (error) {
   report.failure = { phase, type: error?.name || 'Error',
+    message: String(error?.message || '').replace(/eyJ[A-Za-z0-9_.-]+/g, '[redacted-token]').slice(0, 1500),
     ...(error?.code === 'ERR_ASSERTION' ? { actualType: typeof error.actual, expectedType: typeof error.expected, actualStatus: typeof error.actual === 'number' ? error.actual : undefined } : {}),
   };
   await screenshot(host, 'studio-new-failure.png').catch(() => undefined);

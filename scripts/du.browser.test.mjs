@@ -246,7 +246,8 @@ test('mobile AR/EN: persistent DU wallet, actual gifts and immersive live viewin
     await host.getByTestId('studio-end').click();
     await host.getByTestId('studio-confirm-end').click();
     await expect(host).toHaveURL(`${base}/`);
-    await expect(viewer.getByRole('heading', { name: 'انتهت هذه اللحظة', exact: true })).toBeVisible({ timeout: 20_000 });
+    await viewer.bringToFront();
+    await expect(viewer.getByRole('heading', { name: 'انتهى البث', exact: true })).toBeVisible({ timeout: 20_000 });
     assert.equal((await request(`/streams/${streamId}`)).data.status, 'ENDED');
     const giftButtons = viewer.getByTestId('gift-trigger');
     if (await giftButtons.count()) await expect(giftButtons).toBeDisabled();

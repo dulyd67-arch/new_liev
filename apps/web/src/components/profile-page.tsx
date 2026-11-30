@@ -212,7 +212,7 @@ function Profile({ username }: { username: string }) {
   return <div className={styles.page} data-testid="profile-page">
     <Link href="/" className={styles.breadcrumb}><ArrowLeft size={17} />{pick('اكتشف البثوث', 'Discover live')}</Link>
     <section className={styles.hero} aria-labelledby="profile-title">
-      <div className={styles.cover} aria-hidden="true"><span className={styles.coverOrb} /><span className={styles.coverWord}>LiveStar</span></div>
+      <div className={styles.cover}><span className={styles.coverWord}>{pick('الملف الشخصي', 'CREATOR PROFILE')}</span></div>
       <div className={styles.identity}>
         <div className={styles.avatarWrap} data-testid="profile-avatar"><Avatar name={profile.displayName} source={profile.avatarUrl} />{live.length > 0 && <span className={styles.liveLabel}><Radio size={12} />LIVE</span>}</div>
         <div className={styles.identityText}><div className={styles.nameLine}><h1 id="profile-title" data-testid="profile-name">{profile.displayName}</h1></div><p className={styles.handle} data-testid="profile-username" dir="ltr">@{profile.username}</p><p className={styles.bio} data-testid="profile-bio">{profile.bio || pick('لم تُضف نبذة شخصية بعد.', 'No bio added yet.')}</p></div>

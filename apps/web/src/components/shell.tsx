@@ -1,48 +1,87 @@
 'use client';
+
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Compass, Globe2, LogOut, Radio, ShieldCheck, Star, UserRound, Video, Wallet } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Compass, Globe2, LoaderCircle, LogOut, Radio, ShieldCheck, Star, UserRound, Video, Wallet } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { useAuth } from '@/lib/auth';
 import { useLocale } from '@/lib/locale';
 import { safeAvatarSource } from '@/lib/profiles';
 import styles from './shell.module.css';
 
 export function Brand() {
-  return <Link href="/" className="brand" aria-label="LiveStar"><span className="brand-icon"><Star size={25} fill="currentColor" strokeWidth={1.5} /></span><span>Live<span className="gold-text">Star</span><small>TOGETHER, LIVE.</small></span></Link>;
+  return <Link href="/" className={'brand ' + styles.brand} aria-label="LiveStar">
+    <span className={styles.brandMark} aria-hidden="true"><Star size={21} strokeWidth={1.8} /></span>
+    <span className={styles.wordmark}>Live<span>Star</span><i aria-hidden="true" /></span>
+  </Link>;
 }
+
 export function Shell({ children }: { children: ReactNode }) {
   const { pick, locale, setLocale } = useLocale();
   const { user, actor, logout } = useAuth();
-  const pathname = usePathname(); const router = useRouter();
+  const pathname = usePathname();
+  const router = useRouter();
+  const [signingOut, setSigningOut] = useState(false);
+  const [logoutError, setLogoutError] = useState(false);
   const isHome = pathname === '/';
-  const isProfile = pathname === '/profile' || pathname.startsWith('/u/');
   const isAdmin = pathname === '/admin';
-  const useAppShell = isHome || isProfile || isAdmin;
-  const canManage = actor?.roles.some(role => role === 'ADMIN' || role === 'SUPER_ADMIN');
-  const ownProfileHref = user?.profile?.username ? `/u/${encodeURIComponent(user.profile.username)}` : '/profile';
+  const isWallet = pathname === '/wallet';
+  const ownProfileHref = user?.profile?.username ? '/u/' + encodeURIComponent(user.profile.username) : '/profile';
   const isOwnProfile = pathname === '/profile' || (!!user?.profile?.username && pathname === ownProfileHref);
+  const canManage = actor?.roles.some(role => role === 'ADMIN' || role === 'SUPER_ADMIN');
   const avatar = safeAvatarSource(user?.profile?.avatarKey);
+
+  async function signOut() {
+    if (signingOut) return;
+    setSigningOut(true);
+    setLogoutError(false);
+    try {
+      await logout();
+      router.replace('/');
+    } catch {
+      setLogoutError(true);
+    } finally {
+      setSigningOut(false);
+    }
+  }
+
+  // Watching and broadcasting keep their dedicated full-screen controls.
   if (pathname === '/go-live' || /^\/live\/[^/]+$/.test(pathname)) return <main id="main-content">{children}</main>;
-  return <div className={`app-shell ${useAppShell ? styles.shell : ''}`}>
+
+  return <div className={'app-shell ' + styles.shell}>
     <a className="skip-link" href="#main-content">{pick('انتقل إلى المحتوى', 'Skip to content')}</a>
-    <header className={`topbar ${useAppShell ? styles.header : ''}`}><Brand />
-      <nav className="main-navigation" aria-label={pick('القائمة الرئيسية', 'Main navigation')}>
-        <Link href="/" className={`nav-link ${pathname === '/' ? 'active' : ''}`} aria-current={pathname === '/' ? 'page' : undefined}><Radio size={18} />{useAppShell ? pick('اكتشف', 'Discover') : pick('مباشر الآن', 'Live now')}</Link>
-        <Link href="/go-live" className={`nav-link ${pathname === '/go-live' ? 'active' : ''}`} aria-current={pathname === '/go-live' ? 'page' : undefined}><Video size={18} />{pick('استوديو البث', 'Your studio')}</Link>
-        <Link href="/wallet" className={`nav-link ${pathname === '/wallet' ? 'active' : ''}`} aria-current={pathname === '/wallet' ? 'page' : undefined}><Wallet size={18} />{pick('محفظة DU', 'DU wallet')}</Link>
+    <header className={'topbar ' + styles.header}>
+      <Brand />
+      <nav className={'main-navigation ' + styles.mainNavigation} aria-label={pick('القائمة الرئيسية', 'Main navigation')}>
+        <Link href="/" className={styles.navLink} aria-current={isHome ? 'page' : undefined}><Compass size={18} /><span>{pick('اكتشف', 'Discover')}</span></Link>
+        <Link href="/go-live" className={styles.navLink}><Video size={18} /><span>{pick('استوديو البث', 'Your studio')}</span></Link>
+        <Link href="/wallet" className={styles.navLink} aria-current={isWallet ? 'page' : undefined}><Wallet size={18} /><span>{pick('محفظة DU', 'DU wallet')}</span></Link>
       </nav>
-      <div className="top-actions">{canManage && <Link href="/admin" className={`icon-button ${styles.adminLink}`} aria-current={isAdmin ? 'page' : undefined} aria-label={pick('لوحة الإدارة', 'Admin dashboard')} title={pick('لوحة الإدارة', 'Admin dashboard')} data-testid="admin-navigation-link"><ShieldCheck size={19} /></Link>}<button className="locale-button" onClick={() => setLocale(locale === 'ar' ? 'en' : 'ar')} aria-label={pick('Switch to English', 'التبديل إلى العربية')}><Globe2 size={17} /><span>{locale === 'ar' ? 'EN' : 'عربي'}</span></button>
-        {user ? <><Link href={ownProfileHref} className="account-button" aria-label={pick('ملفي الشخصي', 'My profile')}><span className="avatar mini">{avatar ? <img className={styles.accountAvatar} src={avatar} alt="" /> : Array.from(user.profile?.displayName || user.profile?.username || 'L')[0]}</span><span className="account-name">{user.profile?.displayName || user.profile?.username}</span></Link><button className="icon-button" aria-label={pick('تسجيل الخروج', 'Sign out')} onClick={() => { void logout().then(() => router.push('/')).catch(() => router.push('/')); }}><LogOut size={18} /></button></> : <Link className={`button secondary small ${useAppShell ? styles.login : ''}`} href="/login">{pick('تسجيل الدخول', 'Sign in')}</Link>}
+      <div className={'top-actions ' + styles.actions}>
+        {canManage && <Link href="/admin" className={styles.iconButton + ' ' + styles.adminLink} aria-current={isAdmin ? 'page' : undefined} aria-label={pick('لوحة الإدارة', 'Admin dashboard')} title={pick('لوحة الإدارة', 'Admin dashboard')} data-testid="admin-navigation-link"><ShieldCheck size={19} /></Link>}
+        <button type="button" className={styles.localeButton} onClick={() => setLocale(locale === 'ar' ? 'en' : 'ar')} aria-label={pick('Switch to English', 'التبديل إلى العربية')}><Globe2 size={17} /><span>{locale === 'ar' ? 'EN' : 'عربي'}</span></button>
+        {user ? <>
+          <Link href={ownProfileHref} className={styles.accountButton + (canManage ? ' ' + styles.adminAccountButton : '')} aria-label={pick('ملفي الشخصي', 'My profile')}><span className={styles.accountInitial}>{avatar ? <img className={styles.accountAvatar} src={avatar} alt="" width={32} height={32} /> : Array.from(user.profile?.displayName || user.profile?.username || 'L')[0]}</span><span className={styles.accountName}>{user.profile?.displayName || user.profile?.username}</span></Link>
+          <button type="button" className={styles.iconButton} disabled={signingOut} aria-label={pick('تسجيل الخروج', 'Sign out')} onClick={() => void signOut()}>{signingOut ? <LoaderCircle size={18} className={styles.spinning} /> : <LogOut size={18} />}</button>
+        </> : <Link className={styles.login} href="/login">{pick('تسجيل الدخول', 'Sign in')}</Link>}
       </div>
     </header>
-    <main id="main-content" className={`page-content ${useAppShell ? styles.content : ''}`}>{children}</main>
-    <footer className={`site-footer ${useAppShell ? styles.footer : ''}`}><Brand /><span>{pick('مساحة بسيطة للحظات المباشرة.', 'A simple space for live moments.')}</span><nav><Link href="/privacy">{pick('الخصوصية', 'Privacy')}</Link><Link href="/terms">{pick('الشروط', 'Terms')}</Link></nav></footer>
-    {(isHome || isProfile) && <nav className={styles.mobileNavigation} aria-label={pick('التنقل السريع', 'Quick navigation')} data-testid="home-mobile-navigation">
-      <Link href="/" aria-current={isHome ? 'page' : undefined} className={isHome ? styles.current : undefined}><Compass size={23} /><span>{pick('اكتشف', 'Discover')}</span></Link>
-      <Link href="/go-live" className={styles.broadcast}><span className={styles.broadcastIcon}><Video size={22} /></span><span>{pick('ابدأ بثًا', 'Go live')}</span></Link>
-      <Link href="/wallet"><Wallet size={22} /><span>{pick('المحفظة', 'Wallet')}</span></Link>
-      <Link href={ownProfileHref} aria-current={isOwnProfile ? 'page' : undefined} className={isOwnProfile ? styles.current : undefined}><UserRound size={22} /><span>{pick('حسابي', 'Account')}</span></Link>
-    </nav>}
+
+    {logoutError && user && <div className={styles.sessionNotice} role="alert" data-testid="logout-error"><p>{pick('تعذّر تسجيل الخروج. تحقق من اتصالك وحاول مجددًا.', 'Couldn’t sign out. Check your connection and try again.')}</p><button type="button" onClick={() => void signOut()} disabled={signingOut}>{pick('إعادة المحاولة', 'Try again')}</button></div>}
+
+    <main id="main-content" className={'page-content ' + styles.content}>{children}</main>
+
+    <footer className={'site-footer ' + styles.footer}>
+      <span className={styles.footerIdentity}><Radio size={15} aria-hidden="true" />LiveStar</span>
+      <span className={styles.footerCopy}>{pick('لحظات تجمعنا.', 'Live moments, shared.')}</span>
+      <nav aria-label={pick('معلومات المنصة', 'Platform information')}><Link href="/privacy">{pick('الخصوصية', 'Privacy')}</Link><Link href="/terms">{pick('الشروط', 'Terms')}</Link></nav>
+    </footer>
+
+    <nav className={styles.mobileNavigation} aria-label={pick('التنقل السريع', 'Quick navigation')} data-testid="home-mobile-navigation">
+      <Link href="/" aria-current={isHome ? 'page' : undefined}><Compass size={21} /><span>{pick('اكتشف', 'Discover')}</span></Link>
+      <Link href="/go-live" className={styles.broadcast}><span className={styles.broadcastIcon}><Video size={21} /></span><span>{pick('ابدأ بثًا', 'Go live')}</span></Link>
+      <Link href="/wallet" aria-current={isWallet ? 'page' : undefined}><Wallet size={21} /><span>{pick('المحفظة', 'Wallet')}</span></Link>
+      <Link href={ownProfileHref} aria-current={isOwnProfile ? 'page' : undefined}><UserRound size={21} /><span>{pick('حسابي', 'Account')}</span></Link>
+    </nav>
   </div>;
 }
