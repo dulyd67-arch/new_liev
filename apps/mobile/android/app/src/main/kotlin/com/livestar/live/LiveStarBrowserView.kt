@@ -59,7 +59,8 @@ class LiveStarBrowserView(
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var pendingMedia: PermissionRequest? = null
     private var pendingMediaResources: Array<String> = emptyArray()
-    private var mediaNavigation = 0
+    private val mediaPolicy = MediaRequestPolicy()
+    private var mediaLease = -1L
     private var navigation = 0
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var fileNavigation = 0
@@ -163,7 +164,9 @@ class LiveStarBrowserView(
     private fun fail(code: String) {
         error = code
         loading = false
+        mediaPolicy.invalidateDocument()
         denyMedia()
+        cancelPhoto()
         emit()
     }
 
@@ -179,6 +182,7 @@ class LiveStarBrowserView(
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            mediaPolicy.documentStarted(policy.isTrusted(url))
             if (!policy.isTrusted(url)) {
                 view.stopLoading()
                 fail("untrusted")
@@ -232,6 +236,7 @@ class LiveStarBrowserView(
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             rendererGone = true
+            mediaPolicy.invalidateDocument()
             error = "renderer"
             loading = false
             denyMedia()
@@ -249,7 +254,7 @@ class LiveStarBrowserView(
 
         override fun onPermissionRequest(request: PermissionRequest) {
             val known = setOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE, PermissionRequest.RESOURCE_AUDIO_CAPTURE)
-            if (disposed || rendererGone || pendingMedia != null || !policy.isTrusted(request.origin.toString())
+            if (disposed || rendererGone || !mediaPolicy.canRequest() || pendingMedia != null || !policy.isTrusted(request.origin.toString())
                 || !policy.isTrusted(currentUrl) || request.resources.isEmpty()
                 || request.resources.any { it !in known }) {
                 request.deny()
@@ -257,7 +262,7 @@ class LiveStarBrowserView(
             }
             pendingMedia = request
             pendingMediaResources = request.resources.copyOf()
-            mediaNavigation = navigation
+            mediaLease = mediaPolicy.requestLease()
             val needed = mutableListOf<String>()
             if (PermissionRequest.RESOURCE_VIDEO_CAPTURE in pendingMediaResources
                 && activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
@@ -348,7 +353,7 @@ class LiveStarBrowserView(
         val resources = pendingMediaResources
         pendingMedia = null
         pendingMediaResources = emptyArray()
-        val authorized = !disposed && mediaNavigation == navigation
+        val authorized = !disposed && !rendererGone && mediaPolicy.canComplete(mediaLease)
             && policy.isTrusted(request.origin.toString()) && policy.isTrusted(currentUrl)
             && resources.all {
                 val permission = if (it == PermissionRequest.RESOURCE_VIDEO_CAPTURE) {
@@ -376,7 +381,7 @@ class LiveStarBrowserView(
         val callback = fileCallback ?: return true
         fileCallback = null
         val uri = data?.data
-        val allowed = !disposed && fileNavigation == navigation && policy.isTrusted(currentUrl)
+        val allowed = !disposed && !rendererGone && fileNavigation == navigation && policy.isTrusted(currentUrl)
             && resultCode == Activity.RESULT_OK && uri?.scheme == "content"
         callback.onReceiveValue(if (allowed) arrayOf(uri!!) else null)
         return true
@@ -429,6 +434,7 @@ class LiveStarBrowserView(
 
     fun pause() {
         if (disposed || rendererGone) return
+        mediaPolicy.pause()
         val path = Uri.parse(currentUrl).path
         pausedHosting = path == "/go-live" || path == "/ai-host"
         // Both current studios already close their actual media on pagehide.
@@ -441,6 +447,7 @@ class LiveStarBrowserView(
 
     fun resume() {
         if (disposed || rendererGone) return
+        mediaPolicy.resume()
         webView.onResume()
         if (pausedHosting) {
             pausedHosting = false
@@ -452,6 +459,7 @@ class LiveStarBrowserView(
     override fun dispose() {
         if (disposed) return
         disposed = true
+        mediaPolicy.close()
         denyMedia()
         cancelPhoto()
         channel.setMethodCallHandler(null)

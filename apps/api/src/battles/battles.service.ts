@@ -50,6 +50,9 @@ const battleJoins = Prisma.sql`
   JOIN public.users gu ON gu.id = b.guest_user_id
   LEFT JOIN public.user_profiles hp ON hp.user_id = hu.id
   LEFT JOIN public.user_profiles gp ON gp.user_id = gu.id`;
+// Moderated rooms remain in the immutable accounting history, but their titles
+// and activity must not leak through the other participant's public battle feed.
+const battleVisibility = Prisma.sql`hs.status <> 'TERMINATED' AND gs.status <> 'TERMINATED'`;
 
 @Injectable()
 export class BattlesService {
@@ -135,7 +138,7 @@ export class BattlesService {
     try {
       const [row] = await this.database.$queryRaw<BattleRow[]>(Prisma.sql`
         SELECT ${battleColumns}, b.host_score AS "hostScore", b.guest_score AS "guestScore", b.server_now AS "serverNow"
-        FROM public.pk_snapshot(${streamId}::uuid) b ${battleJoins}`);
+        FROM public.pk_snapshot(${streamId}::uuid) b ${battleJoins} WHERE ${battleVisibility}`);
       return row ?? null;
     } catch (error) { this.databaseError(error); }
   }
@@ -218,7 +221,7 @@ export class BattlesService {
         COALESCE(b.final_guest_score, (SELECT COALESCE(-SUM(t.amount), 0) FROM public.du_transactions t
           WHERE t.type = 'GIFT' AND t.amount < 0 AND t.stream_id = b.guest_stream_id AND t.creator_id = b.guest_user_id
             AND t.created_at >= b.starts_at AND t.created_at < LEAST(b.ends_at, clock_timestamp())))::text AS "guestScore"
-      FROM public.pk_battles b ${battleJoins} WHERE b.id = ${id}::uuid`);
+      FROM public.pk_battles b ${battleJoins} WHERE b.id = ${id}::uuid AND ${battleVisibility}`);
     if (!row) this.fail('PK_NOT_FOUND');
     const battle = this.view(row);
     return { battle, serverNow: battle.serverNow };
@@ -226,7 +229,7 @@ export class BattlesService {
 
   async snapshot(streamId: string): Promise<BattleSnapshotDto> {
     const [stream] = await this.streamRecords([streamId]);
-    if (!stream || stream.creatorStatus !== 'ACTIVE' || stream.deletedAt) throw new NotFoundException('Stream not found.');
+    if (!stream || stream.status === 'TERMINATED' || stream.creatorStatus !== 'ACTIVE' || stream.deletedAt) throw new NotFoundException('Stream not found.');
     let row = await this.refreshStream(streamId);
     if (row && await this.reconcilePublishers(row)) row = await this.refreshStream(streamId);
     const battle = row ? this.view(row) : null;
@@ -290,7 +293,8 @@ export class BattlesService {
       SELECT COALESCE((SELECT SUM(l.count) FROM public.stream_likes l WHERE l.stream_id = s.id), 0)::text AS total,
         clock_timestamp() AS "serverNow"
       FROM public.live_streams s JOIN public.users u ON u.id = s.creator_id
-      WHERE s.id = ${streamId}::uuid AND u.status = 'ACTIVE' AND u.deleted_at IS NULL`;
+      WHERE s.id = ${streamId}::uuid AND s.status <> 'TERMINATED'
+        AND u.status = 'ACTIVE' AND u.deleted_at IS NULL`;
     if (!row) this.fail('LIKES_STREAM_UNAVAILABLE');
     return { total: row.total, serverNow: row.serverNow.toISOString() };
   }

@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { ConflictException, ForbiddenException, HttpException, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, HttpException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@livestar/database';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BattlesService } from '../src/battles/battles.service';
@@ -117,6 +117,23 @@ describe('PK battle and authenticated likes database boundary', () => {
     expect(await service.snapshot(hostStreamId)).toEqual({ battle: null, serverNow: now.toISOString() });
   });
 
+  it('does not expose a moderated room through its public PK snapshot', async () => {
+    const { service, query, media } = fixture();
+    query.mockResolvedValueOnce([{ ...streamRows[0], status: 'TERMINATED' }]);
+    await expect(service.snapshot(hostStreamId)).rejects.toBeInstanceOf(NotFoundException);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(media.presence).not.toHaveBeenCalled();
+  });
+
+  it('excludes either moderated participant from public battle queries while retaining ended rooms', async () => {
+    const { service, query } = fixture();
+    query.mockResolvedValueOnce([{ ...streamRows[0], status: 'ENDED' }]).mockResolvedValueOnce([]);
+    expect(await service.snapshot(hostStreamId)).toEqual({ battle: null, serverNow: now.toISOString() });
+    const sql = (query.mock.calls[1]![0] as Prisma.Sql).sql;
+    expect(sql).toContain("hs.status <> 'TERMINATED' AND gs.status <> 'TERMINATED'");
+    expect(sql).not.toContain("status = 'LIVE'");
+  });
+
   it('returns only the authenticated broadcaster’s incoming, refreshed invitations', async () => {
     const { service, query } = fixture();
     query.mockResolvedValueOnce([{ streamId: guestStreamId }, { streamId: hostStreamId }])
@@ -145,6 +162,12 @@ describe('PK battle and authenticated likes database boundary', () => {
     expect(await service.sendLikes(guestId, hostStreamId, { count: 20, idempotencyKey })).toEqual({ total: '9007199254741013', acceptedCount: 20, serverNow: now.toISOString() });
     expect(taggedValues(query.mock.calls[1]!)).toEqual([guestId, hostStreamId, 20, idempotencyKey.toLowerCase()]);
     expect(query.mock.calls[1]![0].join('')).toContain('public.stream_send_likes(');
+  });
+
+  it('does not expose likes on moderated rooms', async () => {
+    const { service, query } = fixture(); query.mockResolvedValueOnce([]);
+    await expect(service.likes(hostStreamId)).rejects.toBeInstanceOf(NotFoundException);
+    expect(query.mock.calls[0]![0].join('')).toContain("s.status <> 'TERMINATED'");
   });
 
   it.each([

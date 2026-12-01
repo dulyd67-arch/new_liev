@@ -56,16 +56,18 @@ describe('LiveKit signed media grants', () => {
 
   it('signs a viewer token that cannot publish, administer, create rooms or publish data', async () => {
     const connection = await new LiveKitService().token('scoped-room', 'viewer-random', 'Viewer', false);
-    const claims = await new JwtService().verifyAsync<{ sub: string; iss: string; video: Record<string, unknown> }>(connection.token, { secret, algorithms: ['HS256'] });
+    const claims = await new JwtService().verifyAsync<{ sub: string; iss: string; exp: number; nbf: number; video: Record<string, unknown> }>(connection.token, { secret, algorithms: ['HS256'] });
     expect(connection.url).toBe('ws://localhost:7880'); expect(claims.sub).toBe('viewer-random');
     expect(claims.iss).toBe('unit-test-key');
     expect(claims.video).toMatchObject({ room: 'scoped-room', roomJoin: true, canSubscribe: true, canPublish: false, canPublishData: false, canUpdateOwnMetadata: false });
     expect(claims.video.roomAdmin).not.toBe(true); expect(claims.video.roomCreate).not.toBe(true);
+    expect(claims.exp - claims.nbf).toBe(600);
   });
   it('permits media publishing only on the explicit owner token', async () => {
     const result = await new LiveKitService().token('host-room', ownerId, 'Host', true);
-    const claims = await new JwtService().verifyAsync<{ sub: string; video: Record<string, unknown> }>(result.token, { secret });
+    const claims = await new JwtService().verifyAsync<{ sub: string; exp: number; nbf: number; video: Record<string, unknown> }>(result.token, { secret });
     expect(claims.sub).toBe(ownerId); expect(claims.video).toMatchObject({ room: 'host-room', canPublish: true, canPublishData: false });
+    expect(claims.exp - claims.nbf).toBe(900);
   });
   it('does not issue a token without valid provider configuration', async () => {
     vi.stubEnv('LIVEKIT_API_SECRET', ''); const media = new LiveKitService();
@@ -297,7 +299,8 @@ describe('administrative termination and suspension races', () => {
   it('does not downgrade a concurrently terminated vanished room or return a stale publishing snapshot', async () => {
     const vanished = fixture();
     vanished.media.rooms.mockImplementation(async () => { vanished.state.current = record('TERMINATED'); return new Set(); });
-    expect(await vanished.service.get(streamId)).toMatchObject({ status: 'TERMINATED', mediaAvailable: false });
+    await expect(vanished.service.get(streamId)).rejects.toBeInstanceOf(NotFoundException);
+    expect(vanished.state.current.status).toBe('TERMINATED');
 
     const stalePresence = fixture();
     stalePresence.media.presence.mockImplementation(async () => {
@@ -322,7 +325,8 @@ describe('administrative termination and suspension races', () => {
   it('keeps the scheduled-room grace period from hiding a newly committed termination', async () => {
     const { service, media, state } = fixture(record('SCHEDULED'));
     media.rooms.mockImplementation(async () => { state.current = record('TERMINATED'); return new Set(); });
-    expect(await service.get(streamId)).toMatchObject({ status: 'TERMINATED', mediaAvailable: false });
+    await expect(service.get(streamId)).rejects.toBeInstanceOf(NotFoundException);
+    expect(state.current.status).toBe('TERMINATED');
   });
 
   it('cleans a newly created room and withholds credentials if the creator was suspended during room creation', async () => {

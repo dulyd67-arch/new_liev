@@ -58,3 +58,28 @@ and alert routing; and encrypted off-host backups with tested restoration.
 See [backup tools](backup/README.md). No production credentials, deployment
 target, domain, provider approvals, or continuous deployment are configured in
 Phase 1. CI verifies code and database invariants but does not publish a service.
+
+## Security review additions — 2026-11-30
+
+The API image now copies only its application/database/money build inputs.
+Keep `.dockerignore` in place: nested environment files, local signing settings,
+keys, credentials and verification artifacts must not reach any build context.
+The API and combined production images run as the unprivileged `node` user.
+The combined service keeps the migration identity out of its long-running
+children and backend credentials out of the web child.
+
+`scripts/sign-android-release.py` now requires `--apksigner-sha256` in addition
+to its existing arguments. Obtain this SHA-256 independently from the official
+Android SDK build-tools installation on a trusted machine, for example with
+`sha256sum "$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar"`.
+Pass the digest with `--apksigner-sha256 <trusted-64-character-digest>`.
+Do not copy the expected digest from the same downloaded artifact's
+`tools/provenance.json`: that file can be replaced together with the JAR.
+The script checks both that metadata and the JAR against the independent pin
+before invoking any signing tool or reading private signing material.
+No private signing key belongs in a build context, source archive or CI job.
+
+Run the focused regressions with
+`python3 -m unittest discover -s scripts -p 'test_infra_security.py'`.
+They use synthetic files only; the Docker context test builds a temporary
+scratch image and never starts a container or accesses production.

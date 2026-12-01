@@ -145,7 +145,8 @@ export class DuService {
             ORDER BY t.seq ASC LIMIT 50
           ) events), '[]'::jsonb) END AS items
       FROM public.live_streams s JOIN public.users creator ON creator.id = s.creator_id
-      WHERE s.id = ${streamId}::uuid AND creator.status = 'ACTIVE' AND creator.deleted_at IS NULL`);
+      WHERE s.id = ${streamId}::uuid AND s.status <> 'TERMINATED'
+        AND creator.status = 'ACTIVE' AND creator.deleted_at IS NULL`);
     if (!row) throw new NotFoundException({ code: 'DU_STREAM_UNAVAILABLE', message: 'This stream is unavailable for gifts.' });
     const last = row.items[row.items.length - 1];
     const nextCursor = last?.sequence ?? (after !== undefined && BigInt(after) > BigInt(row.head) ? after : row.head);

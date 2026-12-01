@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { requireLocalTestDatabase } from './local-test-database';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { after, before } from 'node:test';
@@ -6,12 +7,7 @@ import { Pool, type PoolClient } from 'pg';
 
 // Every actor and moderation record in this suite is an isolated local fixture.
 // No cloud room, real account or financial posting is created here.
-const ownerUrl = process.env.DATABASE_MIGRATION_URL;
-if (!ownerUrl) throw new Error('DATABASE_MIGRATION_URL is required for administration database tests.');
-const url = new URL(ownerUrl);
-if (!['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname) || !/test/i.test(decodeURIComponent(url.pathname))) {
-  throw new Error('Administration database tests require an isolated local test database.');
-}
+const ownerUrl = requireLocalTestDatabase(process.env.DATABASE_MIGRATION_URL);
 const pool = new Pool({ connectionString: ownerUrl, max: 12, statement_timeout: 15_000 });
 
 before(async () => {

@@ -33,6 +33,17 @@ dedicated test database whenever the schema or financial/authentication rules ch
 After the initial deployment, create subsequent migrations with Prisma; do not
 regenerate or edit an applied migration.
 
+Database fixtures now require an explicit PostgreSQL URL at `localhost`,
+`127.0.0.1` or `::1`, with `test` as a separate database-name component (for
+example `livestar_security_test`). Only the optional `schema=public` query is
+accepted. This also rejects `pg` connection overrides such as `?host=...`;
+`LIVESTAR_ALLOW_TEST_DB` does not bypass the local boundary. The shared guard's
+tests run without connecting to PostgreSQL:
+
+```sh
+npx tsx --test packages/database/test/local-test-database.test.ts
+```
+
 Amounts use signed `BIGINT`, converted at API boundaries to decimal strings. Original
 money uses currency-specific minor units and an explicit exponent. Functional
 accounting uses millionths of USD (`USD_MICRO`). Foreign exchange snapshots use

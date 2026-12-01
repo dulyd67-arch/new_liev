@@ -112,11 +112,11 @@ describe('persistent social authorization', () => {
 
     const blocked = serviceFixture();
     blocked.tx.userBlock.findFirst.mockResolvedValue({ blockerId: targetId });
-    await expect(blocked.service.report(actorId, streamId, 'Review')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(blocked.service.follow(actorId, targetId, true)).rejects.toBeInstanceOf(ForbiddenException);
     expect(blocked.tx.userBlock.findFirst).toHaveBeenCalledWith({
       where: { OR: [{ blockerId: actorId, blockedId: targetId }, { blockerId: targetId, blockedId: actorId }] }, select: { blockerId: true },
     });
-    expect(blocked.tx.report.create).not.toHaveBeenCalled();
+    expect(blocked.tx.follow.createMany).not.toHaveBeenCalled();
   });
 
   it('persists reports against the stream creator with an open receipt', async () => {
@@ -128,5 +128,17 @@ describe('persistent social authorization', () => {
     tx.liveStream.findUnique.mockResolvedValue(null);
     await expect(service.report(actorId, streamId, 'Review')).rejects.toBeInstanceOf(NotFoundException);
     expect(tx.report.create).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { blockerId: actorId, blockedId: targetId },
+    { blockerId: targetId, blockedId: actorId },
+  ])('keeps safety reports available for a blocked relationship $blockerId -> $blockedId', async block => {
+    const { service, tx } = serviceFixture();
+    tx.userBlock.findFirst.mockResolvedValue(block);
+    await expect(service.report(actorId, streamId, 'Please review this abusive content')).resolves.toEqual({ id: reportId, status: 'OPEN' });
+    expect(tx.report.create).toHaveBeenCalledTimes(1);
+    await expect(service.follow(actorId, targetId, true)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(tx.follow.createMany).not.toHaveBeenCalled();
   });
 });

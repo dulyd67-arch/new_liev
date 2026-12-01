@@ -1,15 +1,11 @@
 import 'dotenv/config';
+import { requireLocalTestDatabase } from './local-test-database';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { after, before } from 'node:test';
 import { Pool, type PoolClient } from 'pg';
 
-const ownerUrl = process.env.DATABASE_MIGRATION_URL;
-if (!ownerUrl) throw new Error('DATABASE_MIGRATION_URL is required for profile avatar database tests.');
-const databaseUrl = new URL(ownerUrl);
-if (!['localhost', '127.0.0.1', '[::1]', '::1'].includes(databaseUrl.hostname) || !/test/i.test(decodeURIComponent(databaseUrl.pathname))) {
-  throw new Error('Profile avatar database tests require a dedicated local test database.');
-}
+const ownerUrl = requireLocalTestDatabase(process.env.DATABASE_MIGRATION_URL);
 const pool = new Pool({ connectionString: ownerUrl, max: 5, statement_timeout: 10_000 });
 
 before(async () => {

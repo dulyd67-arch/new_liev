@@ -15,6 +15,10 @@ export class SocialService {
     });
     if (!users.some(user => user.id === userId)) throw new ForbiddenException('Account is unavailable.');
     if (!users.some(user => user.id === targetId)) throw new NotFoundException('Account not found.');
+  }
+
+  private async requireInteraction(tx: Prisma.TransactionClient, userId: string, targetId: string): Promise<void> {
+    await this.requirePair(tx, userId, targetId);
     const blocked = await tx.userBlock.findFirst({
       where: { OR: [{ blockerId: userId, blockedId: targetId }, { blockerId: targetId, blockedId: userId }] },
       select: { blockerId: true },
@@ -25,7 +29,7 @@ export class SocialService {
   async status(userId: string, targetId: string): Promise<{ following: boolean }> {
     targetId = targetId.toLowerCase();
     return this.database.$transaction(async tx => {
-      await this.requirePair(tx, userId, targetId);
+      await this.requireInteraction(tx, userId, targetId);
       const follow = await tx.follow.findUnique({ where: { followerId_followedId: { followerId: userId, followedId: targetId } }, select: { followedId: true } });
       return { following: !!follow };
     });
@@ -34,7 +38,7 @@ export class SocialService {
   async follow(userId: string, targetId: string, following: boolean): Promise<{ following: boolean }> {
     targetId = targetId.toLowerCase();
     return this.database.$transaction(async tx => {
-      await this.requirePair(tx, userId, targetId);
+      await this.requireInteraction(tx, userId, targetId);
       if (following) {
         await tx.follow.createMany({
           data: [{ followerId: userId, followedId: targetId }], skipDuplicates: true,
@@ -50,6 +54,9 @@ export class SocialService {
     return this.database.$transaction(async tx => {
       const stream = await tx.liveStream.findUnique({ where: { id: streamId }, select: { id: true, creatorId: true } });
       if (!stream) throw new NotFoundException('Stream not found.');
+      // A creator cannot disable a viewer's safety reporting by blocking them.
+      // Active-account and self-report guards still apply; reporting does not
+      // restore follow/chat access or send anything to the reported account.
       await this.requirePair(tx, userId, stream.creatorId);
       const report = await tx.report.create({
         data: { reporterId: userId, targetUserId: stream.creatorId, streamId, reasonCode: 'STREAM_REPORT', details: reason },

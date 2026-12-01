@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { requireLocalTestDatabase } from './local-test-database';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { after, before } from 'node:test';
@@ -6,13 +7,7 @@ import { Pool, type PoolClient } from 'pg';
 
 // Every record made here is an isolated integration fixture in a dedicated test
 // database. Nothing here represents a provider receipt or a real settlement.
-const ownerUrl = process.env.DATABASE_MIGRATION_URL;
-if (!ownerUrl) throw new Error('DATABASE_MIGRATION_URL is required; database integration tests may not be skipped.');
-const databaseName = decodeURIComponent(new URL(ownerUrl).pathname.slice(1));
-if (!/test/i.test(databaseName) && process.env.LIVESTAR_ALLOW_TEST_DB !== 'true') {
-  throw new Error('Use a dedicated database whose name includes "test", or explicitly set LIVESTAR_ALLOW_TEST_DB=true.');
-}
-
+const ownerUrl = requireLocalTestDatabase(process.env.DATABASE_MIGRATION_URL);
 const pool = new Pool({
   connectionString: ownerUrl,
   max: 10,

@@ -60,6 +60,16 @@ From apps/mobile on Linux/macOS with Flutter and Android SDK installed:
     cd android
     ./gradlew testDebugUnitTest
 
+The media-permission lifecycle policy also has an offline JVM regression test
+that needs Node.js and a JDK 17+ (no Android SDK or downloads):
+
+    node test/run-native-security-tests.mjs
+
+It checks rejection of late/background requests and stale permission results
+after navigation, failure, pause/resume and disposal. It executes the production
+Java policy, not Android WebView or an actual camera/microphone. Run the native
+build and real-device permission checks separately.
+
 The APK is build/app/outputs/flutter-apk/app-debug.apk. It uses Android's
 development signing identity and is a test installation, not a Play release.
 Local properties, build caches and signing keys must not be committed.
@@ -103,8 +113,10 @@ cash earnings or withdrawals.
   HTTP(S) destinations open only after a main-frame user gesture or the
   toolbar's explicit browser action.
 - Camera/microphone grants require the exact requesting origin, current
-  top-level origin and actual Android OS permission. Geolocation and unknown
-  media resources are denied.
+  top-level origin, an active foreground document and actual Android OS
+  permission. Stale permission results cannot survive a pause/resume cycle,
+  navigation or document failure. Geolocation and unknown media resources are
+  denied.
 - Profile images use the document picker with a temporary read grant. No broad
   storage or photo-library permission is requested.
 - TLS errors are cancelled. Mixed content and file access are disabled.

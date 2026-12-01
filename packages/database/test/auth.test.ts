@@ -1,15 +1,12 @@
 import 'dotenv/config';
+import { requireLocalTestDatabase } from './local-test-database';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import test, { after, before } from 'node:test';
 import { Pool, type PoolClient } from 'pg';
 
 // Synthetic database fixtures only. No real account, token or payment is made.
-const ownerUrl = process.env.DATABASE_MIGRATION_URL;
-if (!ownerUrl) throw new Error('DATABASE_MIGRATION_URL is required for auth integration tests.');
-if (!/test/i.test(decodeURIComponent(new URL(ownerUrl).pathname.slice(1))) && process.env.LIVESTAR_ALLOW_TEST_DB !== 'true') {
-  throw new Error('Authentication integration tests require a dedicated test database.');
-}
+const ownerUrl = requireLocalTestDatabase(process.env.DATABASE_MIGRATION_URL);
 const pool = new Pool({ connectionString: ownerUrl, max: 8, statement_timeout: 10_000 });
 const fixtureHash = `scrypt$131072$8$1$${Buffer.alloc(16, 1).toString('base64url')}$${Buffer.alloc(64, 2).toString('base64url')}`;
 const tokenHash = () => createHash('sha256').update(randomBytes(32)).digest('hex');

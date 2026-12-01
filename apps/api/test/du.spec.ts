@@ -100,6 +100,14 @@ describe('promotional DU database boundary', () => {
     expect((query.mock.calls[0]?.[0] as Prisma.Sql).sql).toContain("IS NULL THEN '[]'::jsonb");
   });
 
+  it('does not expose a moderated room’s gift activity through the public feed', async () => {
+    const { service, query } = fixture(); query.mockResolvedValueOnce([]);
+    await expect(service.feed(streamId, '0')).rejects.toBeInstanceOf(NotFoundException);
+    const sql = (query.mock.calls[0]?.[0] as Prisma.Sql).sql;
+    expect(sql).toContain("s.status <> 'TERMINATED'");
+    expect(sql).not.toContain("s.status = 'LIVE'");
+  });
+
   it('advances only through returned events so a full page cannot skip unseen gifts', async () => {
     const { service, query } = fixture();
     query.mockResolvedValueOnce([{ head: '100', totalCoins: '100', totalGifts: '100', items: [{ ...row, totalPrice: '2', sequence: '50', sender: { id: userId, username: null, displayName: 'Member' } }] }]);

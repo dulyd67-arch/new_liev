@@ -44,6 +44,15 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Node for native security policy regressions
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Verify native media permission races without an Android device
+        working-directory: .
+        run: node apps/mobile/test/run-native-security-tests.mjs
+
       - name: Set up the pinned Flutter SDK
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
@@ -58,8 +67,9 @@ jobs:
           import json, os
           with open('/tmp/livestar-flutter-version.json') as source:
               version = json.load(source)
-          assert version['frameworkVersion'] == os.environ['FLUTTER_VERSION'], version
-          assert version['frameworkRevision'] == os.environ['FLUTTER_FRAMEWORK_REVISION'], version
+          if (version.get('frameworkVersion') != os.environ['FLUTTER_VERSION']
+                  or version.get('frameworkRevision') != os.environ['FLUTTER_FRAMEWORK_REVISION']):
+              raise SystemExit('The Flutter SDK does not match the independently pinned version and revision.')
           print('Pinned Flutter framework verified.')
           PY
 
@@ -72,12 +82,14 @@ jobs:
               Path(value) for key in ('ANDROID_HOME', 'ANDROID_SDK_ROOT')
               if (value := os.environ.get(key)) and Path(value).is_dir()
           ]
-          assert sdk_roots, 'The runner does not expose an installed Android SDK directory.'
+          if not sdk_roots:
+              raise SystemExit('The runner does not expose an installed Android SDK directory.')
           sdk_root = sdk_roots[0]
           candidates = [sdk_root / 'cmdline-tools/latest/bin/sdkmanager']
           candidates += sorted((sdk_root / 'cmdline-tools').glob('*/bin/sdkmanager'), reverse=True)
           sdkmanager = next((path for path in candidates if path.is_file() and os.access(path, os.X_OK)), None)
-          assert sdkmanager is not None, 'The Android SDK command-line manager was not found in the installed SDK.'
+          if sdkmanager is None:
+              raise SystemExit('The Android SDK command-line manager was not found in the installed SDK.')
           command = [str(sdkmanager), '--sdk_root=' + str(sdk_root)]
           subprocess.run(
               command + ['--licenses'],
@@ -185,7 +197,8 @@ jobs:
               Path('apps/mobile/build/app/outputs/apk/release').glob('*arm64*v8a*release*.apk'),
               key=lambda path: (not path.name.endswith('-unsigned.apk'), path.name),
           )
-          assert candidates, 'The unsigned ARM64 release APK was not generated.'
+          if not candidates:
+              raise SystemExit('The unsigned ARM64 release APK was not generated.')
           subprocess.run([
               'python3', 'scripts/check-android-artifacts.py', '--release',
               '--apk', str(candidates[0]),
@@ -226,7 +239,8 @@ jobs:
           destination = Path('artifacts/android-release/tools')
           destination.mkdir(parents=True, exist_ok=True)
           tool = sdk / 'lib/apksigner.jar'
-          assert tool.is_file(), 'The official Android SDK apksigner JAR is missing.'
+          if not tool.is_file():
+              raise SystemExit('The official Android SDK apksigner JAR is missing.')
           shutil.copyfile(tool, destination / 'apksigner.jar')
           with tool.open('rb') as source:
               digest = hashlib.file_digest(source, 'sha256').hexdigest()

@@ -152,7 +152,24 @@ export class StreamsService {
     return { items, streamingEnabled: this.livekit.configured() };
   }
 
-  async get(id: string): Promise<StreamView> { return this.view(await this.record(id)); }
+  async get(id: string): Promise<StreamView> {
+    const stream = await this.record(id);
+    if (stream.status === 'TERMINATED') throw new NotFoundException('Stream not found.');
+    const view = await this.view(stream);
+    // Moderation may finish while the media observation is in flight. Public
+    // reads must not reveal the now-hidden snapshot; owner/admin replay paths
+    // deliberately retain their separate access to terminal state.
+    if (view.status === 'TERMINATED') throw new NotFoundException('Stream not found.');
+    if (!view.mediaAvailable && ['LIVE', 'SCHEDULED'].includes(view.status)) {
+      // view() intentionally falls back to its original snapshot on provider
+      // failure. A fresh eligibility read prevents that fallback from reviving
+      // metadata hidden while the failing provider request was in flight.
+      const current = await this.record(id);
+      if (current.status === 'TERMINATED') throw new NotFoundException('Stream not found.');
+      if (current.status !== view.status) return this.baseView(current);
+    }
+    return view;
+  }
 
   async mine(userId: string): Promise<{ stream: StreamView | null }> {
     const stream = await this.database.liveStream.findFirst({
@@ -272,11 +289,12 @@ export class StreamsService {
   }
 
   async messages(id: string, after?: string) {
-    await this.record(id);
+    const stream = await this.record(id);
+    if (stream.status === 'TERMINATED') throw new NotFoundException('Stream not found.');
     const afterDate = after ? new Date(after) : null;
     if (afterDate && !Number.isFinite(afterDate.getTime())) throw new BadRequestException('Invalid message cursor.');
     const items = await this.database.liveMessage.findMany({
-      where: { streamId: id, removedAt: null, ...(afterDate ? { createdAt: { gt: afterDate } } : {}) },
+      where: { streamId: id, removedAt: null, stream: { status: { not: 'TERMINATED' }, creator: { status: 'ACTIVE' } }, ...(afterDate ? { createdAt: { gt: afterDate } } : {}) },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 100,
       select: { id: true, body: true, createdAt: true, sender: { select: { id: true, profile: { select: { username: true, displayName: true } } } } },
     });
@@ -296,6 +314,13 @@ export class StreamsService {
       const stream = await tx.liveStream.findUnique({ where: { id }, select: { creatorId: true, status: true, creator: { select: { status: true } } } });
       if (!stream) throw new NotFoundException('Stream not found.');
       if (stream.status !== 'LIVE' || stream.creator.status !== 'ACTIVE') throw new ConflictException('Messages can only be sent during a live stream.');
+      if (userId !== stream.creatorId) {
+        const blocked = await tx.userBlock.findFirst({
+          where: { OR: [{ blockerId: userId, blockedId: stream.creatorId }, { blockerId: stream.creatorId, blockedId: userId }] },
+          select: { blockerId: true },
+        });
+        if (blocked) throw new ForbiddenException('This interaction is unavailable.');
+      }
       const muted = await tx.streamMute.findFirst({ where: { streamId: id, userId, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] } });
       if (muted) throw new ForbiddenException('You are muted in this stream.');
       return tx.liveMessage.create({ data: { streamId: id, senderId: userId, body }, include: { sender: { select: { id: true, profile: { select: { username: true, displayName: true } } } } } });

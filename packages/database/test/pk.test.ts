@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { requireLocalTestDatabase } from './local-test-database';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { after, before } from 'node:test';
@@ -6,11 +7,7 @@ import { Pool, type PoolClient } from 'pg';
 
 // Fixtures exercise promotional DU, live battles and likes only. Keep all test
 // data in a dedicated local database; these tests never use paid balances.
-const ownerUrl = process.env.DATABASE_MIGRATION_URL;
-if (!ownerUrl) throw new Error('DATABASE_MIGRATION_URL is required for PK integration tests.');
-if (!/test/i.test(decodeURIComponent(new URL(ownerUrl).pathname.slice(1))) && process.env.LIVESTAR_ALLOW_TEST_DB !== 'true') {
-  throw new Error('PK integration tests require a dedicated test database.');
-}
+const ownerUrl = requireLocalTestDatabase(process.env.DATABASE_MIGRATION_URL);
 const pool = new Pool({ connectionString: ownerUrl, max: 14, statement_timeout: 15_000 });
 const ROSE = 'd0000000-0000-4000-8000-000000000001';
 const HEART = 'd0000000-0000-4000-8000-000000000002';

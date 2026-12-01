@@ -15,5 +15,5 @@ restore_existing="$(psql -XAt --no-password --set=ON_ERROR_STOP=1 --command="SEL
 restore_temporary="$(mktemp -d)"
 trap 'rm -rf "$restore_temporary"' EXIT
 age --decrypt --identity "$BACKUP_AGE_IDENTITY" --output "$restore_temporary/database.dump" "$1"
-pg_restore --single-transaction --exit-on-error --no-owner --no-password "$restore_temporary/database.dump"
+pg_restore --dbname="$PGDATABASE" --single-transaction --exit-on-error --no-owner --no-password "$restore_temporary/database.dump"
 printf 'Restore completed. Verify journal reconciliation before serving traffic.\n'
