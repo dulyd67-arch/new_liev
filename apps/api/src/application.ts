@@ -3,6 +3,7 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
+import { json, NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
 import { APP_CONFIG, AppConfig } from './config';
 
@@ -13,6 +14,13 @@ export function configureApplication(app: INestApplication): void {
     origin: [...config.webOrigins],
     methods: ['GET', 'HEAD', 'OPTIONS', 'POST', 'PATCH', 'DELETE'],
     credentials: true,
+  });
+  // Two bounded 48 KiB images expand to about 128 KiB in one atomic profile
+  // edit. Keep the usual 100 KiB JSON limit everywhere else.
+  const profileJson = json({ limit: 160 * 1024 });
+  app.use('/api/v1/users/me', (request: Request, response: Response, next: NextFunction) => {
+    if (request.method === 'PATCH' && request.path === '/') return profileJson(request, response, next);
+    next();
   });
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));

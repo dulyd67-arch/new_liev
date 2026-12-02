@@ -2,11 +2,11 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { ArrowLeft, AudioLines, Check, Clock3, Globe2, ImagePlus, LoaderCircle, Play, Radio, RefreshCw, Settings2, Share2, ShieldCheck, Trash2, UserPlus, Users, Video, Wallet, X } from 'lucide-react';
+import { ArrowLeft, AudioLines, Camera, Check, Clock3, Globe2, ImagePlus, LoaderCircle, Play, Radio, RefreshCw, Settings2, Share2, ShieldCheck, Trash2, UserPlus, Users, Video, Wallet, X } from 'lucide-react';
 import { ApiError, useAuth } from '@/lib/auth';
 import { useLocale } from '@/lib/locale';
 import type { LiveStream } from '@/lib/streams';
-import { firstInitial, prepareAvatar, safeAvatarSource, type PageResult, type PastStream, type ProfileMember, type PublicProfile } from '@/lib/profiles';
+import { firstInitial, prepareAvatar, prepareCover, safeAvatarSource, safeCoverSource, type PageResult, type PastStream, type ProfileMember, type PublicProfile } from '@/lib/profiles';
 import styles from './profile.module.css';
 
 function Avatar({ name, source, className = '' }: { name: string; source?: string | null; className?: string }) {
@@ -14,6 +14,17 @@ function Avatar({ name, source, className = '' }: { name: string; source?: strin
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [src]);
   return <span className={`${styles.avatar} ${className}`} aria-hidden="true">{src && !failed ? <img src={src} alt="" className={styles.avatarImage} decoding="async" onError={() => setFailed(true)} /> : <span className={styles.avatarInitial}>{firstInitial(name)}</span>}</span>;
+}
+
+function Cover({ source, className = '', children, testId = 'profile-cover' }: { source?: string | null; className?: string; children?: ReactNode; testId?: string }) {
+  const { pick } = useLocale();
+  const src = safeCoverSource(source);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  return <div className={`${styles.cover} ${className}`} data-testid={testId}>
+    {src && !failed ? <img src={src} alt={pick('صورة الغلاف', 'Cover photo')} className={styles.coverImage} decoding="async" onError={() => setFailed(true)} /> : <span className={styles.coverWord}>{pick('مساحتك، لحظاتك', 'Your space. Your moments.')}</span>}
+    {children}
+  </div>;
 }
 
 function Dialog({ title, children, close, dismissible = true, testId }: { title: string; children: ReactNode; close: () => void; dismissible?: boolean; testId: string }) {
@@ -33,53 +44,104 @@ function Dialog({ title, children, close, dismissible = true, testId }: { title:
   </dialog>;
 }
 
-function EditProfile({ profile, close, saved }: { profile: PublicProfile; close: () => void; saved: () => void }) {
+type EditTarget = 'profile' | 'avatar' | 'cover';
+type MediaKind = 'avatar' | 'cover';
+
+function EditProfile({ profile, target, close, saved }: { profile: PublicProfile; target: EditTarget; close: () => void; saved: () => void }) {
   const { request, refreshUser } = useAuth(); const { pick } = useLocale();
   const [name, setName] = useState(profile.displayName); const [bio, setBio] = useState(profile.bio || '');
   const [photo, setPhoto] = useState<string | null | undefined>(undefined);
-  const [picking, setPicking] = useState(false); const [saving, setSaving] = useState(false); const [error, setError] = useState('');
-  const input = useRef<HTMLInputElement>(null); const generation = useRef(0); const active = useRef(true); const controller = useRef<AbortController | null>(null);
-  const preview = photo === undefined ? profile.avatarUrl : photo;
-  useEffect(() => { active.current = true; return () => { active.current = false; generation.current++; controller.current?.abort(); }; }, []);
-  async function choose(file?: File) {
-    if (!file) return;
-    const current = ++generation.current; setPicking(true); setError('');
-    try { const image = await prepareAvatar(file); if (active.current && current === generation.current) setPhoto(image); }
-    catch (failure) {
-      if (active.current && current === generation.current) setError(failure instanceof Error ? failure.message : 'AVATAR_DECODE');
-    } finally { if (active.current && current === generation.current) setPicking(false); if (input.current) input.current.value = ''; }
+  const [cover, setCover] = useState<string | null | undefined>(undefined);
+  const [picking, setPicking] = useState({ avatar: false, cover: false });
+  const [mediaError, setMediaError] = useState({ avatar: '', cover: '' });
+  const [mediaStatus, setMediaStatus] = useState({ avatar: '', cover: '' });
+  const [saving, setSaving] = useState(false); const [saveError, setSaveError] = useState(false);
+  const photoInput = useRef<HTMLInputElement>(null); const coverInput = useRef<HTMLInputElement>(null);
+  const photoButton = useRef<HTMLButtonElement>(null); const coverButton = useRef<HTMLButtonElement>(null);
+  const generation = useRef({ avatar: 0, cover: 0 }); const pendingMedia = useRef({ avatar: false, cover: false }); const active = useRef(true); const submitting = useRef(false); const controller = useRef<AbortController | null>(null);
+  const photoPreview = photo === undefined ? profile.avatarUrl : photo;
+  const coverPreview = cover === undefined ? profile.coverUrl : cover;
+  const busy = picking.avatar || picking.cover;
+  useEffect(() => {
+    active.current = true;
+    if (target === 'avatar') photoButton.current?.focus();
+    if (target === 'cover') coverButton.current?.focus();
+    return () => { active.current = false; generation.current.avatar++; generation.current.cover++; controller.current?.abort(); };
+  }, [target]);
+  async function choose(kind: MediaKind, file?: File) {
+    if (!file || submitting.current) return;
+    const current = ++generation.current[kind]; pendingMedia.current[kind] = true;
+    setPicking(previous => ({ ...previous, [kind]: true }));
+    setMediaError(previous => ({ ...previous, [kind]: '' }));
+    setMediaStatus(previous => ({ ...previous, [kind]: '' })); setSaveError(false);
+    try {
+      const image = await (kind === 'avatar' ? prepareAvatar(file) : prepareCover(file));
+      if (active.current && current === generation.current[kind]) {
+        if (kind === 'avatar') setPhoto(image); else setCover(image);
+        setMediaStatus(previous => ({ ...previous, [kind]: 'ready' }));
+      }
+    } catch (failure) {
+      if (active.current && current === generation.current[kind]) setMediaError(previous => ({ ...previous, [kind]: failure instanceof Error ? failure.message : `${kind === 'avatar' ? 'AVATAR' : 'COVER'}_DECODE` }));
+    } finally { if (active.current && current === generation.current[kind]) { pendingMedia.current[kind] = false; setPicking(previous => ({ ...previous, [kind]: false })); } }
+  }
+  function remove(kind: MediaKind) {
+    generation.current[kind]++; pendingMedia.current[kind] = false;
+    if (kind === 'avatar') setPhoto(null); else setCover(null);
+    setPicking(previous => ({ ...previous, [kind]: false }));
+    setMediaError(previous => ({ ...previous, [kind]: '' }));
+    setMediaStatus(previous => ({ ...previous, [kind]: 'removed' })); setSaveError(false);
   }
   async function submit(event: FormEvent) {
-    event.preventDefault(); if (saving || picking || !name.trim()) return;
-    setSaving(true); setError(''); const abort = new AbortController(); controller.current = abort;
+    event.preventDefault(); if (submitting.current || pendingMedia.current.avatar || pendingMedia.current.cover || !name.trim()) return;
+    submitting.current = true; setSaving(true); setSaveError(false); const abort = new AbortController(); controller.current = abort;
     const deadline = setTimeout(() => abort.abort(), 20_000);
     try {
-      await request('/users/me', { method: 'PATCH', signal: abort.signal, body: JSON.stringify({ displayName: name.trim(), bio: bio.trim() || null, ...(photo !== undefined ? { avatarDataUrl: photo } : {}) }) });
+      await request('/users/me', { method: 'PATCH', signal: abort.signal, body: JSON.stringify({ displayName: name.trim(), bio: bio.trim() || null, ...(photo !== undefined ? { avatarDataUrl: photo } : {}), ...(cover !== undefined ? { coverDataUrl: cover } : {}) }) });
       // The profile has committed even if the subsequent session refresh fails.
       await refreshUser().catch(() => undefined);
       if (active.current) saved();
-    } catch { if (active.current) setError('SAVE'); }
-    finally { clearTimeout(deadline); if (active.current) setSaving(false); }
+    } catch { if (active.current) setSaveError(true); }
+    finally { clearTimeout(deadline); submitting.current = false; if (active.current) setSaving(false); }
   }
-  const errorText = error === 'AVATAR_TYPE' ? pick('اختر صورة بصيغة JPG أو PNG أو WebP.', 'Choose a JPG, PNG or WebP image.')
-    : error === 'AVATAR_SIZE' ? pick('اختر صورة أصغر من 2 ميغابايت، أو جرّب صورة أبسط.', 'Choose an image under 2 MB, or try a simpler photo.')
-      : error === 'AVATAR_DECODE' ? pick('تعذّر فتح هذه الصورة. جرّب صورة أخرى.', 'We couldn’t open this image. Try another photo.')
-        : pick('تعذّر حفظ التغييرات. تحقق من اتصالك وحاول مجددًا.', 'We couldn’t save your changes. Check your connection and try again.');
-  return <Dialog title={pick('تعديل الملف الشخصي', 'Edit profile')} close={close} dismissible={!saving && !picking} testId="profile-edit-dialog">
-    <form onSubmit={submit}>
+  function errorText(error: string) {
+    return error.endsWith('_TYPE') ? pick('اختر صورة بصيغة JPG أو PNG أو WebP.', 'Choose a JPG, PNG or WebP image.')
+      : error.endsWith('_SIZE') ? pick('اختر صورة أصغر من 2 ميغابايت، أو جرّب صورة أبسط.', 'Choose an image under 2 MB, or try a simpler photo.')
+        : pick('تعذّر فتح هذه الصورة. جرّب صورة أخرى.', 'We couldn’t open this image. Try another photo.');
+  }
+  function mediaFeedback(kind: MediaKind) {
+    return <>{mediaError[kind] && <p className={styles.error} role="alert">{errorText(mediaError[kind])}</p>}
+      <p className={styles.mediaStatus} role="status" aria-live="polite">{picking[kind] ? <><LoaderCircle size={15} className={styles.spinner} />{pick('جارٍ تجهيز الصورة…', 'Preparing image…')}</> : mediaStatus[kind] === 'ready' ? pick('المعاينة جاهزة. احفظ التغييرات لتطبيقها.', 'Preview ready. Save changes to apply it.') : mediaStatus[kind] === 'removed' ? pick('ستُزال الصورة عند حفظ التغييرات.', 'The image will be removed when you save.') : ''}</p></>;
+  }
+  return <Dialog title={pick('تعديل الملف الشخصي', 'Edit profile')} close={close} dismissible={!saving} testId="profile-edit-dialog">
+    <form onSubmit={submit} aria-busy={saving}>
       <div className={styles.dialogBody}>
-        <div className={styles.editorAvatarRow}><Avatar name={name || profile.displayName} source={preview} className={styles.editorPhoto} /><div className={styles.photoTools}>
-          <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" className={styles.fileInput} tabIndex={-1} data-testid="profile-edit-avatar" aria-label={pick('اختيار الصورة الشخصية', 'Choose profile photo')} disabled={saving || picking} onChange={event => { void choose(event.target.files?.[0]); }} />
-          <button type="button" className={styles.secondaryButton} onClick={() => input.current?.click()} disabled={saving || picking}>{picking ? <LoaderCircle size={17} className={styles.spinner} /> : <ImagePlus size={17} />}{pick('تغيير الصورة', 'Change photo')}</button>
-          <button type="button" className={styles.iconButton} data-testid="profile-remove-avatar" disabled={!preview || saving || picking} onClick={() => { setPhoto(null); setError(''); }}><Trash2 size={16} />{pick('إزالة', 'Remove')}</button>
-        </div></div>
-        <p className={styles.fieldHint}>{pick('JPG أو PNG أو WebP، حتى 2 ميغابايت. صورتك تظهر للجميع.', 'JPG, PNG or WebP, up to 2 MB. Your photo is public.')}</p>
+        <section className={styles.mediaEditor} aria-labelledby="profile-cover-label" aria-busy={picking.cover}>
+          <h3 id="profile-cover-label" className={styles.mediaHeading}>{pick('صورة الغلاف', 'Cover photo')}</h3>
+          <Cover source={coverPreview} className={styles.editorCover} testId="profile-cover-preview" />
+          <div className={styles.coverTools}>
+            <input ref={coverInput} type="file" accept="image/jpeg,image/png,image/webp" className={styles.fileInput} tabIndex={-1} data-testid="profile-edit-cover" aria-label={pick('اختيار صورة الغلاف', 'Choose cover photo')} disabled={saving} onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; void choose('cover', file); }} />
+            <button ref={coverButton} type="button" className={styles.secondaryButton} data-testid="profile-change-cover" onClick={() => coverInput.current?.click()} disabled={saving}><ImagePlus size={17} />{pick('تغيير الغلاف', 'Change cover')}</button>
+            <button type="button" className={styles.removeButton} data-testid="profile-remove-cover" disabled={(!coverPreview && !picking.cover) || saving} onClick={() => remove('cover')}><Trash2 size={16} />{pick('إزالة الغلاف', 'Remove cover')}</button>
+          </div>
+          <p className={styles.fieldHint}>{pick('صورة أفقية بنسبة 3:1. سنقصّ وسط الصورة لتناسب الغلاف.', 'A wide 3:1 image. The center will be cropped to fit your cover.')}</p>
+          {mediaFeedback('cover')}
+        </section>
+        <section className={styles.mediaEditor} aria-labelledby="profile-photo-label" aria-busy={picking.avatar}>
+          <h3 id="profile-photo-label" className={styles.mediaHeading}>{pick('الصورة الشخصية', 'Profile photo')}</h3>
+          <div className={styles.editorAvatarRow}><Avatar name={name || profile.displayName} source={photoPreview} className={styles.editorPhoto} /><div className={styles.photoTools}>
+            <input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp" className={styles.fileInput} tabIndex={-1} data-testid="profile-edit-avatar" aria-label={pick('اختيار الصورة الشخصية', 'Choose profile photo')} disabled={saving} onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; void choose('avatar', file); }} />
+            <button ref={photoButton} type="button" className={styles.secondaryButton} data-testid="profile-change-avatar" onClick={() => photoInput.current?.click()} disabled={saving}><ImagePlus size={17} />{pick('تغيير الصورة', 'Change photo')}</button>
+            <button type="button" className={styles.removeButton} data-testid="profile-remove-avatar" disabled={(!photoPreview && !picking.avatar) || saving} onClick={() => remove('avatar')}><Trash2 size={16} />{pick('إزالة الصورة', 'Remove photo')}</button>
+          </div></div>
+          {mediaFeedback('avatar')}
+        </section>
+        <p className={styles.mediaHint}>{pick('JPG أو PNG أو WebP، حتى 2 ميغابايت لكل صورة. الصورة الشخصية والغلاف يظهران للجميع.', 'JPG, PNG or WebP, up to 2 MB each. Your profile photo and cover are public.')}</p>
         <label className={styles.field}>{pick('الاسم الظاهر', 'Display name')}<input data-testid="profile-edit-name" value={name} onChange={event => setName(event.target.value)} maxLength={80} required disabled={saving} autoComplete="name" /></label>
         <label className={styles.field}>{pick('نبذة عنك', 'Bio')}<textarea data-testid="profile-edit-bio" value={bio} onChange={event => setBio(event.target.value)} maxLength={500} rows={4} disabled={saving} placeholder={pick('ما الذي تحب مشاركته مع جمهورك؟', 'What do you love sharing with your audience?')} /><span className={styles.counter}>{bio.length}/500</span></label>
         <p className={styles.fieldHint}>{pick('اسم المستخدم ثابت: ', 'Your username stays the same: ')}<b dir="ltr">@{profile.username}</b></p>
-        {error && <p className={styles.error} role="alert">{errorText}</p>}
+        {saveError && <p className={styles.error} role="alert">{pick('تعذّر حفظ التغييرات. تحقق من اتصالك وحاول مجددًا.', 'We couldn’t save your changes. Check your connection and try again.')}</p>}
       </div>
-      <div className={styles.dialogFooter}><button type="button" className={styles.secondaryButton} onClick={close} disabled={saving || picking}>{pick('إلغاء', 'Cancel')}</button><button type="submit" data-testid="profile-save" className={styles.primaryButton} disabled={saving || picking || !name.trim()}>{saving ? <LoaderCircle size={17} className={styles.spinner} /> : <Check size={17} />}{pick('حفظ التغييرات', 'Save changes')}</button></div>
+      <div className={styles.dialogFooter}><button type="button" className={styles.secondaryButton} onClick={close} disabled={saving}>{pick('إلغاء', 'Cancel')}</button><button type="submit" data-testid="profile-save" className={styles.primaryButton} disabled={saving || busy || !name.trim()}>{saving ? <LoaderCircle size={17} className={styles.spinner} /> : <Check size={17} />}{saving ? pick('جارٍ الحفظ…', 'Saving…') : pick('حفظ التغييرات', 'Save changes')}</button></div>
     </form>
   </Dialog>;
 }
@@ -115,7 +177,7 @@ function Members({ username, kind, close }: { username: string; kind: 'followers
 function Profile({ username }: { username: string }) {
   const { user, actor, loading: authLoading, request } = useAuth(); const { pick, locale } = useLocale();
   const [profile, setProfile] = useState<PublicProfile | null>(null); const [loading, setLoading] = useState(true); const [loadError, setLoadError] = useState<'missing' | 'connection' | null>(null); const [revision, setRevision] = useState(0);
-  const [tab, setTab] = useState<'streams' | 'about'>('streams'); const [editing, setEditing] = useState(false); const [members, setMembers] = useState<'followers' | 'following' | null>(null);
+  const [tab, setTab] = useState<'streams' | 'about'>('streams'); const [editing, setEditing] = useState<EditTarget | null>(null); const [members, setMembers] = useState<'followers' | 'following' | null>(null);
   const [following, setFollowing] = useState<boolean | null>(null); const [followBusy, setFollowBusy] = useState(false); const [followError, setFollowError] = useState(false); const [followRevision, setFollowRevision] = useState(0);
   const [status, setStatus] = useState<'saved' | 'copied' | 'followed' | 'unfollowed' | 'share-error' | null>(null);
   const [live, setLive] = useState<LiveStream[]>([]); const [liveLoading, setLiveLoading] = useState(true); const [liveError, setLiveError] = useState(false); const [liveRevision, setLiveRevision] = useState(0);
@@ -212,12 +274,12 @@ function Profile({ username }: { username: string }) {
   return <div className={styles.page} data-testid="profile-page">
     <Link href="/" className={styles.breadcrumb}><ArrowLeft size={17} />{pick('اكتشف البثوث', 'Discover live')}</Link>
     <section className={styles.hero} aria-labelledby="profile-title">
-      <div className={styles.cover}><span className={styles.coverWord}>{pick('الملف الشخصي', 'CREATOR PROFILE')}</span></div>
+      <Cover source={profile.coverUrl}>{owner && <button type="button" className={styles.coverEditButton} data-testid="profile-edit-cover-button" onClick={() => setEditing('cover')}><Camera size={17} />{profile.coverUrl ? pick('تغيير الغلاف', 'Change cover') : pick('إضافة غلاف', 'Add cover')}</button>}</Cover>
       <div className={styles.identity}>
-        <div className={styles.avatarWrap} data-testid="profile-avatar"><Avatar name={profile.displayName} source={profile.avatarUrl} />{live.length > 0 && <span className={styles.liveLabel}><Radio size={12} />LIVE</span>}</div>
+        <div className={styles.avatarWrap} data-testid="profile-avatar">{owner ? <button type="button" className={styles.avatarEditButton} data-testid="profile-edit-avatar-button" onClick={() => setEditing('avatar')} aria-label={pick('تغيير الصورة الشخصية', 'Change profile photo')}><Avatar name={profile.displayName} source={profile.avatarUrl} /><span className={styles.avatarEditBadge}><Camera size={16} /></span></button> : <Avatar name={profile.displayName} source={profile.avatarUrl} />}{live.length > 0 && <span className={styles.liveLabel}><Radio size={12} />LIVE</span>}</div>
         <div className={styles.identityText}><div className={styles.nameLine}><h1 id="profile-title" data-testid="profile-name">{profile.displayName}</h1></div><p className={styles.handle} data-testid="profile-username" dir="ltr">@{profile.username}</p><p className={styles.bio} data-testid="profile-bio">{profile.bio || pick('لم تُضف نبذة شخصية بعد.', 'No bio added yet.')}</p></div>
         <div className={styles.actions}>
-          {owner ? <button type="button" className={styles.primaryButton} data-testid="profile-edit" onClick={() => setEditing(true)}><Settings2 size={17} />{pick('تعديل الملف', 'Edit profile')}</button> : !user && !authLoading ? <Link href={login} className={styles.primaryButton} data-testid="profile-follow"><UserPlus size={17} />{pick('متابعة', 'Follow')}</Link> : <button type="button" className={following ? styles.secondaryButton : styles.primaryButton} data-testid="profile-follow" onClick={() => { void toggleFollow(); }} disabled={authLoading || following === null || followBusy}>{followBusy || (following === null && !followError) ? <LoaderCircle size={17} className={styles.spinner} /> : following ? <Check size={17} /> : <UserPlus size={17} />}{following ? pick('تتابعه', 'Following') : pick('متابعة', 'Follow')}</button>}
+          {owner ? <button type="button" className={styles.primaryButton} data-testid="profile-edit" onClick={() => setEditing('profile')}><Settings2 size={17} />{pick('تعديل الملف', 'Edit profile')}</button> : !user && !authLoading ? <Link href={login} className={styles.primaryButton} data-testid="profile-follow"><UserPlus size={17} />{pick('متابعة', 'Follow')}</Link> : <button type="button" className={following ? styles.secondaryButton : styles.primaryButton} data-testid="profile-follow" onClick={() => { void toggleFollow(); }} disabled={authLoading || following === null || followBusy}>{followBusy || (following === null && !followError) ? <LoaderCircle size={17} className={styles.spinner} /> : following ? <Check size={17} /> : <UserPlus size={17} />}{following ? pick('تتابعه', 'Following') : pick('متابعة', 'Follow')}</button>}
           <button type="button" className={styles.iconButton} data-testid="profile-share" onClick={() => { void share(); }} aria-label={pick('مشاركة الملف الشخصي', 'Share profile')}><Share2 size={19} /><span className={styles.srOnly}>{pick('مشاركة', 'Share')}</span></button>
         </div>
       </div>
@@ -252,7 +314,7 @@ function Profile({ username }: { username: string }) {
         <section className={styles.sideCard}><ShieldCheck size={22} className={styles.sideIcon} /><h2 className={styles.sideTitle}>{pick('مساحة نحترم فيها الجميع', 'A space for everyone')}</h2><p className={styles.sideDescription}>{pick('كن لطيفًا في المحادثة، واحترم خصوصية الآخرين.', 'Be kind in the conversation and respect everyone’s privacy.')}</p><Link href="/terms" className={styles.sideLink}>{pick('إرشادات المجتمع', 'Community guidelines')}</Link></section>
       </aside>
     </div>
-    {editing && owner && <EditProfile profile={profile} close={() => setEditing(false)} saved={() => { setEditing(false); setStatus('saved'); setRevision(value => value + 1); }} />}
+    {editing && owner && <EditProfile profile={profile} target={editing} close={() => setEditing(null)} saved={() => { setEditing(null); setStatus('saved'); setRevision(value => value + 1); }} />}
     {members && <Members username={profile.username} kind={members} close={() => setMembers(null)} />}
   </div>;
 }

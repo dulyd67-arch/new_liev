@@ -202,6 +202,7 @@ model UserProfile {
   displayName String   @map("display_name") @db.VarChar(80)
   bio         String?  @db.VarChar(500)
   avatarKey   String?  @map("avatar_key")
+  coverKey    String?  @map("cover_key")
   locale      String   @default("ar") @db.VarChar(10)
   countryCode String?  @map("country_code") @db.Char(2)
   timezone    String   @default("UTC") @db.VarChar(64)

@@ -2,6 +2,7 @@ import { Transform } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateBy, ValidateIf } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { MAX_AVATAR_DATA_URL_LENGTH, parseProfileAvatar } from './avatar';
+import { MAX_COVER_DATA_URL_LENGTH, parseProfileCover } from './cover';
 
 const trim = ({ value }: { value: unknown }): unknown => typeof value === 'string' ? value.trim() : value;
 
@@ -33,6 +34,14 @@ export class UpdateProfileDto {
     try { parseProfileAvatar(value); return true; } catch { return false; }
   }, defaultMessage: () => 'avatarDataUrl must contain a JPEG, PNG or WebP up to 48 KiB and 512 × 512 pixels' } })
   avatarDataUrl?: string | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true, maxLength: MAX_COVER_DATA_URL_LENGTH, description: 'A bounded JPEG, PNG or WebP cover data URL. Null removes the cover.' })
+  @IsOptional() @IsString() @MaxLength(MAX_COVER_DATA_URL_LENGTH)
+  @ValidateBy({ name: 'profileCover', validator: { validate(value: unknown): boolean {
+    if (typeof value !== 'string') return false;
+    try { parseProfileCover(value); return true; } catch { return false; }
+  }, defaultMessage: () => 'coverDataUrl must contain a JPEG, PNG or WebP up to 48 KiB and 1600 × 600 pixels' } })
+  coverDataUrl?: string | null;
 }
 
 export class ProfilePageQueryDto {

@@ -47,7 +47,7 @@ describe('private and public user data boundaries', () => {
       user: { id: actor, email: 'private@example.invalid', passwordHash: 'private-hash', _count: { followers: 3, following: 4, streams: 7 } },
     });
     const result = await service.publicProfile('STAR');
-    expect(result).toEqual({ id: actor, username: 'star', displayName: 'Star', bio: null, avatarKey: null, avatarUrl: null, locale: 'ar', followerCount: 3, followingCount: 4, broadcastCount: 7 });
+    expect(result).toEqual({ id: actor, username: 'star', displayName: 'Star', bio: null, avatarKey: null, avatarUrl: null, coverKey: null, coverUrl: null, locale: 'ar', followerCount: 3, followingCount: 4, broadcastCount: 7 });
     const query = database.userProfile.findFirst.mock.calls[0]?.[0];
     expect(query.where.user).toEqual({ status: 'ACTIVE', deletedAt: null });
     expect(query.select.user.select._count.select.followers.where.follower).toMatchObject({ status: 'ACTIVE', deletedAt: null });

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database.service';
 import { UpdateProfileDto } from './users.dto';
 import { parseProfileAvatar, publicAvatarUrl, storedProfileAvatar } from './avatar';
+import { parseProfileCover, publicCoverUrl, storedProfileCover } from './cover';
 
 const activeUser = { status: 'ACTIVE', deletedAt: null } as const;
 const countedStreamStatuses: Array<'LIVE' | 'ENDED'> = ['LIVE', 'ENDED'];
@@ -23,21 +24,22 @@ const ownSelect = {
   birthDate: true, ageAttestedAt: true, termsAcceptedAt: true, termsVersion: true,
   privacyAcceptedAt: true, privacyVersion: true, createdAt: true,
   profile: { select: {
-    username: true, displayName: true, bio: true, avatarKey: true, locale: true,
+    username: true, displayName: true, bio: true, avatarKey: true, coverKey: true, locale: true,
     countryCode: true, timezone: true,
   } },
   roles: { select: { role: { select: { name: true, permissions: true } } } },
 } as const;
 
 type PublicRecord = {
-  username: string; displayName: string; bio: string | null; avatarKey: string | null; locale: string;
+  username: string; displayName: string; bio: string | null; avatarKey: string | null; coverKey?: string | null; locale: string;
   user: { id: string; _count: { followers: number; following: number; streams: number } };
 };
 
 function publicView(profile: PublicRecord) {
   return {
     id: profile.user.id, username: profile.username, displayName: profile.displayName,
-    bio: profile.bio, avatarKey: null, avatarUrl: publicAvatarUrl(profile.username, profile.avatarKey), locale: profile.locale,
+    bio: profile.bio, avatarKey: null, avatarUrl: publicAvatarUrl(profile.username, profile.avatarKey),
+    coverKey: null, coverUrl: publicCoverUrl(profile.username, profile.coverKey ?? null), locale: profile.locale,
     followerCount: profile.user._count.followers, followingCount: profile.user._count.following,
     broadcastCount: profile.user._count.streams,
   };
@@ -80,6 +82,7 @@ export class UsersService {
       ...(input.locale !== undefined ? { locale: input.locale } : {}),
       ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
       ...(input.avatarDataUrl !== undefined ? { avatarKey: input.avatarDataUrl === null ? null : parseProfileAvatar(input.avatarDataUrl).dataUrl } : {}),
+      ...(input.coverDataUrl !== undefined ? { coverKey: input.coverDataUrl === null ? null : parseProfileCover(input.coverDataUrl).dataUrl } : {}),
     };
     if (!Object.keys(data).length) throw new BadRequestException('Supply at least one profile field.');
     return this.database.$transaction(async (tx) => {
@@ -120,7 +123,7 @@ export class UsersService {
   async publicProfile(username: string) {
     const normalized = normalizedUsername(username);
     const profile = await this.database.userProfile.findFirst({
-      where: { username: { equals: normalized, mode: 'insensitive' }, user: activeUser }, select: publicSelect,
+      where: { username: { equals: normalized, mode: 'insensitive' }, user: activeUser }, select: { ...publicSelect, coverKey: true },
     });
     if (!profile) throw new NotFoundException('Profile not found.');
     return publicView(profile);
@@ -143,6 +146,16 @@ export class UsersService {
     const avatar = storedProfileAvatar(profile?.avatarKey ?? null);
     if (!avatar) throw new NotFoundException('Profile photo not found.');
     return avatar;
+  }
+
+  async cover(username: string) {
+    const profile = await this.database.userProfile.findFirst({
+      where: { username: { equals: normalizedUsername(username), mode: 'insensitive' }, user: activeUser },
+      select: { coverKey: true },
+    });
+    const cover = storedProfileCover(profile?.coverKey ?? null);
+    if (!cover) throw new NotFoundException('Profile cover not found.');
+    return cover;
   }
 
   async connections(username: string, direction: 'followers' | 'following', cursor?: string, limit = 20) {

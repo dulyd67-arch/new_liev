@@ -16,7 +16,12 @@ export interface ProfileAvatar {
 const errorMessage = 'Choose a JPEG, PNG or WebP image up to 48 KiB and 512 × 512 pixels.';
 
 export function parseProfileAvatar(value: string): ProfileAvatar {
-  const invalid = (): never => { throw new BadRequestException(errorMessage); };
+  return parseProfileRaster(value, MAX_AVATAR_DIMENSION, MAX_AVATAR_DIMENSION, errorMessage);
+}
+
+/** Shared bounded raster checks; callers choose their image's pixel bounds. */
+export function parseProfileRaster(value: string, maxWidth: number, maxHeight: number, message: string): ProfileAvatar {
+  const invalid = (): never => { throw new BadRequestException(message); };
   if (typeof value !== 'string' || value.length > MAX_AVATAR_DATA_URL_LENGTH) return invalid();
   const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
   if (!match) return invalid();
@@ -31,7 +36,7 @@ export function parseProfileAvatar(value: string): ProfileAvatar {
     const dimensions = imageSize(bytes);
     const expectedType = contentType === 'image/jpeg' ? 'jpg' : contentType.slice(6);
     if (dimensions.type !== expectedType || !Number.isInteger(dimensions.width) || !Number.isInteger(dimensions.height)
-      || dimensions.width < 1 || dimensions.height < 1 || dimensions.width > MAX_AVATAR_DIMENSION || dimensions.height > MAX_AVATAR_DIMENSION) return invalid();
+      || dimensions.width < 1 || dimensions.height < 1 || dimensions.width > maxWidth || dimensions.height > maxHeight) return invalid();
   } catch { return invalid(); }
   return { dataUrl: value, bytes, contentType, version: createHash('sha256').update(bytes).digest('hex').slice(0, 16) };
 }

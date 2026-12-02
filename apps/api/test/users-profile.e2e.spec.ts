@@ -11,6 +11,7 @@ import { RedisService } from '../src/redis.service';
 import { UsersModule } from '../src/users/users.module';
 import { UsersService } from '../src/users/users.service';
 import { parseProfileAvatar } from '../src/users/avatar';
+import { parseProfileCover } from '../src/users/cover';
 
 const actorId = '11111111-1111-4111-8111-111111111111';
 const cursor = '22222222-2222-4222-8222-222222222222';
@@ -18,7 +19,7 @@ const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCA
 
 describe('public profile HTTP pagination and avatar boundaries', () => {
   let app: INestApplication;
-  const users = { publicProfile: vi.fn(), connections: vi.fn(), broadcasts: vi.fn(), avatar: vi.fn(), updateProfile: vi.fn(), me: vi.fn() };
+  const users = { publicProfile: vi.fn(), connections: vi.fn(), broadcasts: vi.fn(), avatar: vi.fn(), cover: vi.fn(), updateProfile: vi.fn(), me: vi.fn() };
   const auth = { authenticate: vi.fn() };
   beforeEach(async () => {
     for (const method of Object.values(users)) method.mockReset();
@@ -26,6 +27,7 @@ describe('public profile HTTP pagination and avatar boundaries', () => {
     users.connections.mockResolvedValue({ items: [], nextCursor: null });
     users.broadcasts.mockResolvedValue({ items: [], nextCursor: null });
     users.avatar.mockResolvedValue(parseProfileAvatar(png));
+    users.cover.mockResolvedValue(parseProfileCover(png));
     users.updateProfile.mockResolvedValue({ id: actorId });
     users.publicProfile.mockResolvedValue({ username: 'star' });
     users.me.mockResolvedValue({ id: actorId });
@@ -84,5 +86,29 @@ describe('public profile HTTP pagination and avatar boundaries', () => {
     expect(users.updateProfile).toHaveBeenCalledWith(actorId, expect.objectContaining({ avatarDataUrl: png }));
     await request(app.getHttpServer()).patch('/api/v1/users/me').set('Authorization', 'Bearer access.token.value').send({ avatarDataUrl: null }).expect(200);
     expect(users.updateProfile).toHaveBeenLastCalledWith(actorId, expect.objectContaining({ avatarDataUrl: null }));
+  });
+
+  it('serves a public cover with fixed raster headers and never falls back to inactive data', async () => {
+    const response = await request(app.getHttpServer()).get('/api/v1/users/star/cover?v=version').expect(200);
+    expect(response.headers['content-type']).toBe('image/png');
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+    expect(response.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
+    expect(response.body).toEqual(parseProfileCover(png).bytes);
+    users.cover.mockRejectedValue(new NotFoundException('Profile cover not found.'));
+    await request(app.getHttpServer()).get('/api/v1/users/deleted/cover').expect(404);
+  });
+
+  it('binds paired image edits and removals to the current account and rejects forged cover keys', async () => {
+    await request(app.getHttpServer()).patch('/api/v1/users/me').send({ coverDataUrl: png }).expect(401);
+    expect(users.updateProfile).not.toHaveBeenCalled();
+    const authorized = () => request(app.getHttpServer()).patch('/api/v1/users/me').set('Authorization', 'Bearer access.token.value');
+    await authorized().send({ coverDataUrl: png, coverKey: png }).expect(400);
+    await authorized().send({ coverDataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' }).expect(400);
+    expect(users.updateProfile).not.toHaveBeenCalled();
+    await authorized().send({ avatarDataUrl: png, coverDataUrl: png }).expect(200);
+    expect(users.updateProfile).toHaveBeenLastCalledWith(actorId, expect.objectContaining({ avatarDataUrl: png, coverDataUrl: png }));
+    await authorized().send({ coverDataUrl: null }).expect(200);
+    expect(users.updateProfile).toHaveBeenLastCalledWith(actorId, expect.objectContaining({ coverDataUrl: null }));
   });
 });

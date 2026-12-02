@@ -38,7 +38,7 @@ async function request(path, token, { method = 'GET', body } = {}) {
   return { status: response.status, data: await response.json().catch(() => null) };
 }
 function ok(result, label = 'request') { assert.equal(result.status, 200, `${label}: HTTP ${result.status}`); return result.data; }
-function png() {
+function png(width = 64, height = 64) {
   function crc(bytes) {
     let value = 0xffffffff;
     for (const byte of bytes) { value ^= byte; for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ ((value & 1) ? 0xedb88320 : 0); }
@@ -49,7 +49,7 @@ function png() {
     length.writeUInt32BE(data.length); checksum.writeUInt32BE(crc(Buffer.concat([label, data])));
     return Buffer.concat([length, label, data, checksum]);
   }
-  const width = 64, height = 64, header = Buffer.alloc(13), scanlines = Buffer.alloc(height * (width * 4 + 1));
+  const header = Buffer.alloc(13), scanlines = Buffer.alloc(height * (width * 4 + 1));
   header.writeUInt32BE(width); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 6;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     const offset = y * (width * 4 + 1) + 1 + x * 4;
@@ -129,16 +129,43 @@ test('Profile browser: real photo editing, social interactions, sharing, navigat
     await fits(authorPage, 'Own mobile profile');
     record('normal members have independent sessions, and /profile opens the signed-in owner profile');
 
+    stage('independent photo and cover entry points');
+    for (const [entry, target] of [['profile-edit-avatar-button', 'profile-change-avatar'], ['profile-edit-cover-button', 'profile-change-cover']]) {
+      await authorPage.getByTestId(entry).click();
+      await expect(authorPage.getByTestId(target)).toBeFocused();
+      await authorPage.keyboard.press('Escape');
+      await expect(authorPage.getByTestId('profile-edit-dialog')).toHaveCount(0);
+      await expect(authorPage.getByTestId(entry)).toBeFocused();
+    }
+    record('owners can open photo or cover editing directly and cancel without changes');
+
     stage('real owned profile edit and safe photo upload');
     await authorPage.getByTestId('profile-edit').click();
     const editor = authorPage.getByTestId('profile-edit-dialog'); await expect(editor).toBeVisible();
     await authorPage.getByTestId('profile-edit-avatar').setInputFiles({ name: 'blocked.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>') });
     await expect(editor.getByRole('alert')).toContainText(/JPG|PNG|WebP/);
     await authorPage.getByTestId('profile-edit-avatar').setInputFiles({ name: 'profile.png', mimeType: 'image/png', buffer: png() });
+    await authorPage.getByTestId('profile-edit-cover').setInputFiles({ name: 'blocked.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>') });
+    await expect(editor.getByRole('alert')).toContainText(/JPG|PNG|WebP/);
+    await authorPage.getByTestId('profile-edit-cover').setInputFiles({ name: 'oversized.png', mimeType: 'image/png', buffer: Buffer.alloc(2 * 1024 * 1024 + 1) });
+    await expect(editor.getByRole('alert')).toContainText(/2|٢/);
+    await authorPage.getByTestId('profile-edit-cover').setInputFiles({ name: 'cover.png', mimeType: 'image/png', buffer: png(1200, 400) });
+    await expect(authorPage.getByTestId('profile-cover-preview').locator('img')).toBeVisible();
     await expect(authorPage.getByTestId('profile-save')).toBeEnabled();
     const biography = 'أشارك الموسيقى والحوار مع جمهوري. <img src=x onerror=window.__profileXss=1>';
     await authorPage.getByTestId('profile-edit-name').fill('ليان أحمد');
     await authorPage.getByTestId('profile-edit-bio').fill(biography);
+    let refused = false;
+    const profileMutation = '**/api/v1/users/me';
+    await authorPage.route(profileMutation, route => {
+      if (route.request().method() === 'PATCH' && !refused) { refused = true; return route.fulfill({ status: 503, contentType: 'application/json', body: '{"message":"Temporary local test outage"}' }); }
+      return route.continue();
+    });
+    await authorPage.getByTestId('profile-save').click();
+    await expect(editor.getByRole('alert')).toBeVisible();
+    await expect(authorPage.getByTestId('profile-save')).toBeEnabled();
+    await expect(authorPage.getByTestId('profile-cover-preview').locator('img')).toBeVisible();
+    await authorPage.unroute(profileMutation);
     await save(authorPage);
     await expect(authorPage.getByTestId('profile-name')).toHaveText('ليان أحمد');
     await expect(authorPage.getByTestId('profile-bio')).toHaveText(biography);
@@ -147,7 +174,12 @@ test('Profile browser: real photo editing, social interactions, sharing, navigat
     await waitAvatar(authorPage);
     const stored = await publicProfile(author);
     assert.match(stored.avatarUrl, /^\/api\/v1\/users\//); assert.equal(stored.avatarKey, null);
+    assert.match(stored.coverUrl, /^\/api\/v1\/users\/[a-z0-9_.-]+\/cover\?v=/); assert.equal(stored.coverKey, null);
     await authorPage.reload(); await waitAvatar(authorPage);
+    await expect(authorPage.getByTestId('profile-cover').locator('img')).toBeVisible();
+    await expect.poll(async () => authorPage.getByTestId('profile-cover').locator('img').evaluate(image => image.complete && image.naturalWidth === image.naturalHeight * 3)).toBe(true);
+    assert.equal((await publicProfile(author)).coverUrl, stored.coverUrl);
+    record('cover rejects SVG and oversized inputs, survives a failed save, persists after reload and decodes at3:1');
     assert.equal((await publicProfile(author)).bio, biography);
     // Keep the final visual specimen readable after proving untrusted text is
     // rendered literally; this is a real update to this test's own profile.
@@ -158,6 +190,9 @@ test('Profile browser: real photo editing, social interactions, sharing, navigat
 
     stage('actual follows and public lists');
     await visitorPage.goto(`${base}/u/${author.identity.username}`);
+    await expect(visitorPage.getByTestId('profile-cover').locator('img')).toBeVisible();
+    await expect(visitorPage.getByTestId('profile-edit-cover-button')).toHaveCount(0);
+    await expect(visitorPage.getByTestId('profile-edit-avatar-button')).toHaveCount(0);
     await expect(visitorPage.getByTestId('profile-follow')).toBeEnabled();
     await visitorPage.getByTestId('profile-follow').click();
     await expect.poll(async () => (await publicProfile(author)).followerCount).toBe(1);
@@ -232,9 +267,12 @@ test('Profile browser: real photo editing, social interactions, sharing, navigat
     await authorPage.keyboard.press('Escape');
     await expect(authorPage.getByTestId('profile-edit-dialog')).toHaveCount(0); await expect(authorPage.getByTestId('profile-edit')).toBeFocused();
     await authorPage.getByTestId('profile-edit').click();
-    await authorPage.getByTestId('profile-remove-avatar').click(); await save(authorPage);
+    await authorPage.getByTestId('profile-remove-avatar').click();
+    await authorPage.getByTestId('profile-remove-cover').click(); await save(authorPage);
     await expect(authorPage.getByTestId('profile-avatar').locator('img')).toHaveCount(0);
+    await expect(authorPage.getByTestId('profile-cover').locator('img')).toHaveCount(0);
     assert.equal((await publicProfile(author)).avatarUrl, null);
+    assert.equal((await publicProfile(author)).coverUrl, null);
     for (const page of [authorPage, visitorPage, anonymous]) assert.doesNotMatch(await page.locator('body').innerText(), /\b(?:OpenAI|ChatGPT|Codex|AI-generated|AI-powered|prototype)\b|مصمم بالذكاء|الذكاء الاصطناعي/i);
     record('anonymous follows require login, missing profiles recover clearly, owner cancellation restores focus, and photo removal persists');
     assert.deepEqual(errors, [], 'Profile flow must not emit unhandled browser errors or attempt cloud/media traffic.');

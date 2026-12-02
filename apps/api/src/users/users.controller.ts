@@ -23,7 +23,7 @@ export class UsersController {
   me(@Req() request: AuthenticatedRequest) { return this.users.me(request.actor.userId); }
 
   @Patch('me') @UseGuards(AuthGuard) @ApiBearerAuth()
-  @ApiOperation({ summary: 'Update your display name, bio, locale, time zone or validated profile photo.' })
+  @ApiOperation({ summary: 'Update your display name, bio, locale, time zone or validated profile photo and cover.' })
   update(@Req() request: AuthenticatedRequest, @Body(validateDto(UpdateProfileDto)) input: UpdateProfileDto) {
     return this.users.updateProfile(request.actor.userId, input);
   }
@@ -48,6 +48,17 @@ export class UsersController {
   async avatar(@Param('username') username: string) {
     const avatar = await this.users.avatar(username);
     return new StreamableFile(avatar.bytes, { type: avatar.contentType, length: avatar.bytes.length });
+  }
+
+  @Get(':username/cover')
+  @Header('Cache-Control', 'no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  @Header('Content-Security-Policy', "default-src 'none'; sandbox")
+  @ApiProduces('image/jpeg', 'image/png', 'image/webp')
+  @ApiOperation({ summary: 'Read the validated profile cover of an active public account.' })
+  async cover(@Param('username') username: string) {
+    const cover = await this.users.cover(username);
+    return new StreamableFile(cover.bytes, { type: cover.contentType, length: cover.bytes.length });
   }
 
   @Get(':username/followers')

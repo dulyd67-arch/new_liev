@@ -6,6 +6,7 @@ export interface PublicProfile {
   locale: string;
   avatarKey: null;
   avatarUrl: string | null;
+  coverUrl: string | null;
   followerCount: number;
   followingCount: number;
   broadcastCount: number;
@@ -38,6 +39,7 @@ const AVATAR_BYTES = 48 * 1024;
 const MAX_SOURCE_PIXELS = 40_000_000;
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const AVATAR_ROUTE = /^\/api\/v1\/users\/[a-z0-9_][a-z0-9_.-]{1,31}\/avatar(?:\?v=[a-z0-9_-]{1,80})?$/i;
+const COVER_ROUTE = /^\/api\/v1\/users\/[a-z0-9_][a-z0-9_.-]{1,31}\/cover(?:\?v=[a-z0-9_-]{1,80})?$/i;
 
 export function firstInitial(name: string): string {
   return Array.from(name.trim())[0] || 'L';
@@ -71,6 +73,12 @@ function dataImage(source: string): { type: string; bytes: number } | null {
 export function safeAvatarSource(source: string | null | undefined): string | undefined {
   if (!source || typeof source !== 'string') return undefined;
   if (source.length <= 180 && AVATAR_ROUTE.test(source)) return source;
+  return dataImage(source) ? source : undefined;
+}
+
+export function safeCoverSource(source: string | null | undefined): string | undefined {
+  if (!source || typeof source !== 'string') return undefined;
+  if (source.length <= 180 && COVER_ROUTE.test(source)) return source;
   return dataImage(source) ? source : undefined;
 }
 
@@ -121,28 +129,35 @@ async function decodeImage(file: File): Promise<DecodedImage> {
   }
 }
 
-export async function prepareAvatar(file: File): Promise<string> {
-  if (!IMAGE_TYPES.has(file.type)) throw new Error('AVATAR_TYPE');
-  if (!file.size || file.size > INPUT_BYTES) throw new Error('AVATAR_SIZE');
+async function prepareProfileImage(file: File, kind: 'AVATAR' | 'COVER'): Promise<string> {
+  if (!IMAGE_TYPES.has(file.type)) throw new Error(`${kind}_TYPE`);
+  if (!file.size || file.size > INPUT_BYTES) throw new Error(`${kind}_SIZE`);
   let prefix: Uint8Array;
   try { prefix = new Uint8Array(await file.slice(0, 12).arrayBuffer()); }
-  catch { throw new Error('AVATAR_DECODE'); }
-  if (!matchesImageType(file.type, prefix)) throw new Error('AVATAR_TYPE');
-  if (typeof document === 'undefined') throw new Error('AVATAR_DECODE');
+  catch { throw new Error(`${kind}_DECODE`); }
+  if (!matchesImageType(file.type, prefix)) throw new Error(`${kind}_TYPE`);
+  if (typeof document === 'undefined') throw new Error(`${kind}_DECODE`);
 
   let decoded: DecodedImage | undefined;
   try {
     decoded = await decodeImage(file);
-    if (!decoded.width || !decoded.height || decoded.width * decoded.height > MAX_SOURCE_PIXELS) throw new Error('AVATAR_SIZE');
+    if (!decoded.width || !decoded.height || decoded.width * decoded.height > MAX_SOURCE_PIXELS) throw new Error(`${kind}_SIZE`);
     const scale = Math.min(1, 256 / Math.max(decoded.width, decoded.height));
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(decoded.width * scale));
-    canvas.height = Math.max(1, Math.round(decoded.height * scale));
+    canvas.width = kind === 'COVER' ? 1200 : Math.max(1, Math.round(decoded.width * scale));
+    canvas.height = kind === 'COVER' ? 400 : Math.max(1, Math.round(decoded.height * scale));
     const context = canvas.getContext('2d');
-    if (!context) throw new Error('AVATAR_DECODE');
+    if (!context) throw new Error(`${kind}_DECODE`);
     context.imageSmoothingEnabled = true;
     context.imageSmoothingQuality = 'high';
-    context.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
+    if (kind === 'COVER') {
+      const cropWidth = Math.min(decoded.width, decoded.height * 3);
+      const cropHeight = cropWidth / 3;
+      context.drawImage(decoded.source, (decoded.width - cropWidth) / 2, (decoded.height - cropHeight) / 2,
+        cropWidth, cropHeight, 0, 0, canvas.width, canvas.height);
+    } else {
+      context.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
+    }
 
     for (const type of ['image/webp', 'image/jpeg']) {
       if (type === 'image/jpeg') {
@@ -153,15 +168,24 @@ export async function prepareAvatar(file: File): Promise<string> {
         context.fillRect(0, 0, canvas.width, canvas.height);
         context.globalCompositeOperation = 'source-over';
       }
-      for (const quality of [.86, .74, .6, .46, .32]) {
+      const qualities = kind === 'COVER' ? [.86, .74, .6, .46, .32, .22, .12, .06, .02, 0] : [.86, .74, .6, .46, .32];
+      for (const quality of qualities) {
         const result = canvas.toDataURL(type, quality);
         const encoded = dataImage(result);
-        if (encoded?.type === type) return result;
+        if (encoded?.type === type && (kind !== 'COVER' || result.length <= AVATAR_BYTES)) return result;
       }
     }
-    throw new Error('AVATAR_SIZE');
+    throw new Error(`${kind}_SIZE`);
   } catch (error) {
-    if (error instanceof Error && /^AVATAR_(?:TYPE|SIZE|DECODE)$/.test(error.message)) throw error;
-    throw new Error('AVATAR_DECODE');
+    if (error instanceof Error && new RegExp(`^${kind}_(?:TYPE|SIZE|DECODE)$`).test(error.message)) throw error;
+    throw new Error(`${kind}_DECODE`);
   } finally { decoded?.dispose(); }
+}
+
+export function prepareAvatar(file: File): Promise<string> {
+  return prepareProfileImage(file, 'AVATAR');
+}
+
+export function prepareCover(file: File): Promise<string> {
+  return prepareProfileImage(file, 'COVER');
 }

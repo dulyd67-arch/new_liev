@@ -48,6 +48,7 @@ function safePublic(profile) {
     assert.equal(profile[key], undefined, `Public projection must not expose ${key}.`);
   }
   assert.ok(profile.avatarKey === null || profile.avatarKey === undefined, 'Public JSON must not duplicate stored avatar bytes.');
+  assert.ok(profile.coverKey === null || profile.coverKey === undefined, 'Public JSON must not duplicate stored cover bytes.');
 }
 function png(width = 16, height = 16) {
   function crc(bytes) {
@@ -104,12 +105,14 @@ test('Profiles: private writes, bounded photos, genuine social lists, safe compl
       assert.equal(original.id, author.user.id);
       assert.equal(original.followerCount, 0); assert.equal(original.followingCount, 0); assert.equal(original.broadcastCount, 0);
       assert.equal(original.avatarUrl, null);
+      assert.equal(original.coverUrl, null);
       assert.equal((await request(profilePath + '/avatar', { binary: true })).status, 404);
+      assert.equal((await request(profilePath + '/cover', { binary: true })).status, 404);
       assert.equal((await request('/users/me', { method: 'PATCH', body: { bio: 'unauthenticated' } })).status, 401);
     });
 
     await check('only the authenticated owner can edit fields; identity and privilege injection are rejected', async () => {
-      for (const body of [{ userId: author.user.id, displayName: 'forged' }, { roles: ['ADMIN'] }, { username: 'replacement' }, { avatarKey: 'unsafe' }]) {
+      for (const body of [{ userId: author.user.id, displayName: 'forged' }, { roles: ['ADMIN'] }, { username: 'replacement' }, { avatarKey: 'unsafe' }, { coverKey: 'unsafe' }]) {
         assert.equal((await request('/users/me', { method: 'PATCH', token: first.accessToken, body })).status, 400);
       }
       assert.equal(ok(await request(profilePath)).displayName, original.displayName);
@@ -138,6 +141,30 @@ test('Profiles: private writes, bounded photos, genuine social lists, safe compl
       const audit = await owner.query("SELECT after FROM admin_audit_logs WHERE actor_id=$1 AND action='PROFILE_UPDATED' ORDER BY created_at DESC LIMIT 1", [author.user.id]);
       assert.ok(audit.rows[0].after.changedFields.includes('avatarKey'));
       assert.ok(!JSON.stringify(audit.rows[0]).includes('base64,'), 'Audit stores changed field names, never image contents.');
+    });
+
+    await check('cover and avatar save atomically and the public cover serves the exact validated bytes', async () => {
+      const bytes = png(96, 32);
+      const coverDataUrl = `data:image/png;base64,${bytes.toString('base64')}`;
+      const avatarDataUrl = `data:image/png;base64,${png().toString('base64')}`;
+      ok(await request('/users/me', { method: 'PATCH', token: author.accessToken, body: { avatarDataUrl, coverDataUrl } }));
+      const profile = ok(await request(profilePath)); safePublic(profile);
+      assert.equal(profile.avatarUrl, photoUrl);
+      assert.match(profile.coverUrl, /^\/api\/v1\/users\/[a-z0-9_.-]+\/cover\?v=/);
+      const image = await request(profile.coverUrl.replace('/api/v1', ''), { binary: true });
+      assert.equal(image.status, 200); assert.deepEqual(image.bytes, bytes);
+      assert.match(image.headers.get('content-type'), /^image\/png/);
+      assert.equal(image.headers.get('x-content-type-options'), 'nosniff');
+      assert.match(image.headers.get('cache-control'), /no-store/);
+      assert.match(image.headers.get('content-security-policy'), /sandbox/);
+      for (const coverDataUrl of ['https://untrusted.invalid/image.png', 'data:image/svg+xml;base64,PHN2Zy8+', `data:image/png;base64,${png(1601, 1).toString('base64')}`]) {
+        assert.equal((await request('/users/me', { method: 'PATCH', token: author.accessToken, body: { avatarDataUrl: null, coverDataUrl, displayName: 'must not commit' } })).status, 400);
+      }
+      const after = ok(await request(profilePath));
+      assert.equal(after.avatarUrl, photoUrl); assert.equal(after.coverUrl, profile.coverUrl); assert.equal(after.displayName, profile.displayName);
+      ok(await request('/users/me', { method: 'PATCH', token: author.accessToken, body: { coverDataUrl: null } }));
+      assert.equal(ok(await request(profilePath)).coverUrl, null);
+      assert.equal((await request(profilePath + '/cover', { binary: true })).status, 404);
     });
 
     await check('unsupported, forged, malformed, oversized and oversized-dimension photos leave the original unchanged', async () => {
@@ -205,12 +232,16 @@ test('Profiles: private writes, bounded photos, genuine social lists, safe compl
 
     await check('account deletion hides public photos, profiles and follower membership without rewriting session audit', async () => {
       const dataUrl = `data:image/png;base64,${png().toString('base64')}`;
-      ok(await request('/users/me', { method: 'PATCH', token: second.accessToken, body: { avatarDataUrl: dataUrl } }));
+      ok(await request('/users/me', { method: 'PATCH', token: second.accessToken, body: { avatarDataUrl: dataUrl, coverDataUrl: dataUrl } }));
       assert.ok(ok(await request(`/users/${second.identity.username}`)).avatarUrl);
+      assert.ok(ok(await request(`/users/${second.identity.username}`)).coverUrl);
       assert.equal((await request('/users/me', { method: 'DELETE', token: second.accessToken, body: { password: second.identity.password } })).status, 202);
       second.deleted = true;
       assert.equal((await request(`/users/${second.identity.username}`)).status, 404);
       assert.equal((await request(`/users/${second.identity.username}/avatar`, { binary: true })).status, 404);
+      assert.equal((await request(`/users/${second.identity.username}/cover`, { binary: true })).status, 404);
+      const erased = (await owner.query('SELECT avatar_key, cover_key FROM user_profiles WHERE user_id=$1', [second.user.id])).rows[0];
+      assert.equal(erased.avatar_key, null); assert.equal(erased.cover_key, null);
       const members = ok(await request(profilePath + '/followers'));
       assert.deepEqual(members.items.map(member => member.id), [first.user.id]);
       assert.equal(ok(await request(profilePath)).followerCount, 1);
