@@ -30,7 +30,8 @@
     "livekit-server-sdk": "^2.19.3",
     "nodemailer": "10.5.0",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.2"
+    "rxjs": "^7.8.2",
+    "express": "5.2.1"
   },
   "devDependencies": {
     "@nestjs/testing": "11.2.10",
