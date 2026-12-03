@@ -167,11 +167,12 @@ jobs:
       - name: Build the unsigned ARM64 release APK
         working-directory: apps/mobile/android
         run: |
-          # Use the Android task directly: no debug-key fallback, and no
-          # Flutter CLI assumption that an unsigned APK has a signed filename.
+          # Use the Android task directly, without a debug-key fallback.
+          # Keep one ARM64 APK at the same versionCode as the Play bundle;
+          # ABI splitting would add an architecture-specific version offset.
           livestar_dart_define="$(printf 'LIVESTAR_WEB_URL=%s' "$LIVESTAR_WEB_URL" | base64 -w 0),$(printf 'LIVESTAR_AI_HOST_ENABLED=false' | base64 -w 0)"
           ./gradlew :app:assembleRelease --no-daemon \
-            -Ptarget-platform=android-arm64 -Psplit-per-abi=true \
+            -Ptarget-platform=android-arm64 -Psplit-per-abi=false \
             -Pdart-defines="$livestar_dart_define"
 
       - name: Obtain the pinned official bundle validator
@@ -193,10 +194,10 @@ jobs:
             --package-id com.livestar.live \
             --output-dir artifacts/android-play
           python3 - <<'PY'
-          import subprocess
+          import json, re, subprocess
           from pathlib import Path
           candidates = sorted(
-              Path('apps/mobile/build/app/outputs/apk/release').glob('*arm64*v8a*release*.apk'),
+              Path('apps/mobile/build/app/outputs/apk/release').glob('*release*.apk'),
               key=lambda path: (not path.name.endswith('-unsigned.apk'), path.name),
           )
           if not candidates:
@@ -208,6 +209,15 @@ jobs:
               '--package-id', 'com.livestar.live',
               '--output-dir', 'artifacts/android-release',
           ], check=True)
+          expected = re.search(r'^version:\s*([^\s+]+)\+([0-9]+)\s*$', Path('apps/mobile/pubspec.yaml').read_text(), re.MULTILINE)
+          if expected is None:
+              raise SystemExit('The mobile source version is missing.')
+          expected_version = (expected.group(1), int(expected.group(2)))
+          for directory in ('android-play', 'android-release'):
+              receipt = json.loads((Path('artifacts') / directory / 'verification.json').read_text())
+              if (receipt['versionName'], receipt['versionCode']) != expected_version:
+                  raise SystemExit('APK and AAB versions must match the mobile source before upload.')
+          print('APK and AAB versions match the mobile source.')
           PY
           cp apps/mobile/pubspec.lock artifacts/android-play/pubspec.lock
           cp /tmp/livestar-flutter-version.json artifacts/android-play/flutter-version.json

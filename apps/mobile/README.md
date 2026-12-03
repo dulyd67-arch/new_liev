@@ -96,6 +96,11 @@ owner's private upload identity. An unsigned AAB is not a finished Play upload.
 APK and AAB signing require separate verification. Keep the same upload
 identity for updates.
 
+Version 0.5.1 uses build number 2007 so it can update the earlier ARM64 APK
+(whose ABI split raised its actual version code to 2005). The delivery workflow
+builds one ARM64 release APK without ABI splitting; APK and AAB therefore keep
+the same version code for future updates between distribution channels.
+
 Source or build artifacts do not publish an app to Google Play. Publication
 requires the owner's verified Play Console account, Play App Signing, listing,
 screenshots, content rating, privacy-policy URL and accurate Data safety
