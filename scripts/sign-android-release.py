@@ -50,7 +50,26 @@ def certificate_digest(output: str) -> str:
     return hashlib.sha256(ssl.PEM_cert_to_DER_cert(match.group(0))).hexdigest()
 
 
-def verified_input(directory: Path, suffix: str, commit: str) -> Path:
+def release_version(receipt: dict) -> dict:
+    name = receipt.get("versionName")
+    code = receipt.get("versionCode")
+    require(isinstance(name, str) and 0 < len(name) <= 128 and name == name.strip()
+            and re.search(r"[\x00-\x1f\x7f]", name) is None,
+            "A verified release version name is required.")
+    require(type(code) is int or (isinstance(code, str) and re.fullmatch(r"[1-9][0-9]*", code) is not None),
+            "A verified positive integer release version code is required.")
+    code = int(code)
+    require(0 < code <= 2_100_000_000, "The verified release version code is out of range.")
+    return {"versionName": name, "versionCode": code}
+
+
+def matching_release_version(aab_receipt: dict, apk_receipt: dict) -> dict:
+    aab_version, apk_version = release_version(aab_receipt), release_version(apk_receipt)
+    require(aab_version == apk_version, "The verified APK and AAB release versions must match.")
+    return aab_version
+
+
+def verified_input_with_receipt(directory: Path, suffix: str, commit: str) -> tuple[Path, dict]:
     receipt = json.loads((directory / "verification.json").read_text())
     source = directory / receipt["artifact"]
     require(source.resolve().parent == directory.resolve() and source.suffix == suffix,
@@ -59,11 +78,16 @@ def verified_input(directory: Path, suffix: str, commit: str) -> Path:
     require(source.is_file() and digest(source) == receipt["sha256"], "CI artifact hash mismatch.")
     require(receipt.get("debuggable") is False and receipt.get("signed") is False,
             "Only an unsigned release artifact may be signed.")
+    release_version(receipt)
     with zipfile.ZipFile(source) as archive:
         require(archive.testzip() is None, "The release archive is corrupt.")
         require(not any(name.lower().endswith((".jks", ".keystore", ".p12", ".pfx", ".pem", ".key"))
                         for name in archive.namelist()), "Credential material must not be packaged.")
-    return source
+    return source, receipt
+
+
+def verified_input(directory: Path, suffix: str, commit: str) -> Path:
+    return verified_input_with_receipt(directory, suffix, commit)[0]
 
 
 def verified_signer(directory: Path, trusted_sha256: str) -> Path:
@@ -93,8 +117,9 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
     require(re.fullmatch(r"[0-9a-f]{40}", args.expected_commit) is not None, "Expected a full lowercase Git commit ID.")
-    aab = verified_input(args.aab_dir, ".aab", args.expected_commit)
-    apk = verified_input(args.apk_dir, ".apk", args.expected_commit)
+    aab, aab_receipt = verified_input_with_receipt(args.aab_dir, ".aab", args.expected_commit)
+    apk, apk_receipt = verified_input_with_receipt(args.apk_dir, ".apk", args.expected_commit)
+    version = matching_release_version(aab_receipt, apk_receipt)
     signer = verified_signer(args.apk_dir, args.apksigner_sha256)
     require(args.keystore.is_file() and args.password_file.is_file(), "Private signing inputs are missing.")
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -122,8 +147,7 @@ def main() -> None:
     receipt = {
         "sourceCommit": args.expected_commit,
         "applicationId": "com.livestar.live",
-        "versionName": "0.5.0",
-        "versionCode": 5,
+        **version,
         "signed": True,
         "debugSigned": False,
         "uploadCertificateSha256": certificate_hash,

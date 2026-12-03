@@ -19,7 +19,7 @@ typedef BrowserBuilder = Widget Function(
 
 const bool defaultAiHostEnabled = bool.fromEnvironment(
   'LIVESTAR_AI_HOST_ENABLED',
-  defaultValue: !kReleaseMode,
+  defaultValue: false,
 );
 
 class LiveStarApp extends StatefulWidget {

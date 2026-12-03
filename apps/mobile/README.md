@@ -6,15 +6,16 @@ confirmation. An owned Kotlin WebView displays the real platform. This is a
 web-integrated client, not a separate implementation of every backend or screen.
 
 The website provides accounts, discovery, live playback, camera broadcasting,
-free promotional DU gifts, profiles and authorized administration. Release APK
-and AAB builds hide the experimental virtual-host destination by default; the
+free promotional DU gifts, profiles and authorized administration. All build
+modes hide the experimental virtual-host destination by default; the
 unpublished phone model has not passed its response-quality checks. Do not list
 AI hosting as an available Play Store feature. The toolbar can open the current
 trusted page in the phone's browser.
 
-Debug builds may expose the experimental route for development. The compile-time
-LIVESTAR_AI_HOST_ENABLED flag overrides this gate, but must not be enabled for a
-release until both the deployed route and model quality are verified. Local
+Development builds can explicitly opt in with the compile-time
+`--dart-define=LIVESTAR_AI_HOST_ENABLED=true` flag. Normal debug, profile and
+release builds keep it disabled. Do not enable it for a delivered build until
+both the deployed route and model quality are verified. Local
 inference also needs a capable device, sufficient storage and a visible hosting
 page; it does not guarantee 24-hour operation.
 

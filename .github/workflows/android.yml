@@ -120,7 +120,8 @@ jobs:
         run: |
           chmod +x android/gradlew
           flutter build apk --debug --no-pub --target-platform android-arm64 \
-            --dart-define="LIVESTAR_WEB_URL=$LIVESTAR_WEB_URL"
+            --dart-define="LIVESTAR_WEB_URL=$LIVESTAR_WEB_URL" \
+            --dart-define=LIVESTAR_AI_HOST_ENABLED=false
 
       - name: Run native Android policy tests
         working-directory: apps/mobile/android
@@ -143,7 +144,7 @@ jobs:
             'This APK is a debug-signed build for installation and device testing.' \
             'It is not a Google Play release and does not contain a production signing key.' \
             'It connects to https://livestar-live-nitq.onrender.com and requires internet access.' \
-            'The phone AI host is experimental and depends on device capability and the deployed web version.' \
+            'The experimental phone AI host is disabled in this build.' \
             'No physical Android device test is implied by this build.' \
             'Debug signing keys are temporary; a later build may require uninstalling this one.' \
             > artifacts/android/READ-ME.txt
@@ -160,14 +161,15 @@ jobs:
       - name: Build the unsigned Google Play release bundle
         run: |
           flutter build appbundle --release --no-pub \
-            --dart-define="LIVESTAR_WEB_URL=$LIVESTAR_WEB_URL"
+            --dart-define="LIVESTAR_WEB_URL=$LIVESTAR_WEB_URL" \
+            --dart-define=LIVESTAR_AI_HOST_ENABLED=false
 
       - name: Build the unsigned ARM64 release APK
         working-directory: apps/mobile/android
         run: |
           # Use the Android task directly: no debug-key fallback, and no
           # Flutter CLI assumption that an unsigned APK has a signed filename.
-          livestar_dart_define="$(printf 'LIVESTAR_WEB_URL=%s' "$LIVESTAR_WEB_URL" | base64 -w 0)"
+          livestar_dart_define="$(printf 'LIVESTAR_WEB_URL=%s' "$LIVESTAR_WEB_URL" | base64 -w 0),$(printf 'LIVESTAR_AI_HOST_ENABLED=false' | base64 -w 0)"
           ./gradlew :app:assembleRelease --no-daemon \
             -Ptarget-platform=android-arm64 -Psplit-per-abi=true \
             -Pdart-defines="$livestar_dart_define"

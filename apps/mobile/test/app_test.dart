@@ -37,13 +37,30 @@ void main() {
             _FakeBrowser(key: key, onCreated: onCreated),
       );
 
-  testWidgets('real shell uses Arabic RTL and routes to the virtual host', (tester) async {
+  test('experimental host is disabled by default', () {
+    expect(defaultAiHostEnabled, isFalse);
+  });
+
+  testWidgets('default shell uses Arabic RTL and routes to the live studio', (tester) async {
     tester.binding.platformDispatcher.localeTestValue = const Locale('ar');
     addTearDown(tester.binding.platformDispatcher.clearLocaleTestValue);
     await tester.pumpWidget(app());
     await tester.pumpAndSettle();
     expect(find.text('LiveStar'), findsOneWidget);
     expect(Directionality.of(tester.element(find.text('اكتشف'))), TextDirection.rtl);
+    expect(find.byType(NavigationDestination), findsNWidgets(3));
+    expect(find.text('ليان'), findsNothing);
+    await tester.tap(find.text('ابدأ بثًا'));
+    await tester.pumpAndSettle();
+    expect(calls.any((call) => call.method == 'navigate' && (call.arguments as Map)['path'] == '/go-live'), isTrue);
+  });
+
+  testWidgets('explicit development opt-in keeps the experimental host route', (tester) async {
+    tester.binding.platformDispatcher.localeTestValue = const Locale('ar');
+    addTearDown(tester.binding.platformDispatcher.clearLocaleTestValue);
+    await tester.pumpWidget(app(aiHostEnabled: true));
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationDestination), findsNWidgets(4));
     await tester.tap(find.text('ليان'));
     await tester.pumpAndSettle();
     expect(calls.any((call) => call.method == 'navigate' && (call.arguments as Map)['path'] == '/ai-host'), isTrue);
@@ -83,7 +100,7 @@ void main() {
   testWidgets('leaving a hosting page requires an explicit user decision', (tester) async {
     tester.binding.platformDispatcher.localeTestValue = const Locale('en');
     addTearDown(tester.binding.platformDispatcher.clearLocaleTestValue);
-    state['url'] = 'https://livestar-live-nitq.onrender.com/ai-host';
+    state['url'] = 'https://livestar-live-nitq.onrender.com/go-live';
     await tester.pumpWidget(app());
     await tester.pumpAndSettle();
     await tester.tap(find.text('Discover'));

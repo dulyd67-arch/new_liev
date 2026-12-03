@@ -26,6 +26,17 @@ def require(condition: bool, message: str) -> None:
         raise VerificationError(message)
 
 
+def parse_version(version_name: str | None, version_code: str | None) -> dict:
+    require(isinstance(version_name, str) and 0 < len(version_name) <= 128
+            and version_name == version_name.strip() and re.search(r"[\x00-\x1f\x7f]", version_name) is None,
+            "The packaged release version name is missing or invalid.")
+    require(isinstance(version_code, str) and re.fullmatch(r"[1-9][0-9]*", version_code) is not None,
+            "The packaged release version code is missing or invalid.")
+    code = int(version_code)
+    require(code <= 2_100_000_000, "The packaged release version code is out of range.")
+    return {"versionName": version_name, "versionCode": code}
+
+
 def parse_metadata(
     badging: str, permissions_text: str, manifest_tree: str, signature: str, package_id: str,
     release: bool = False,
@@ -33,7 +44,10 @@ def parse_metadata(
     package = re.search(r"^package: name='([^']+)'", badging, re.MULTILINE)
     minimum = re.search(r"^sdkVersion:'(\d+)'", badging, re.MULTILINE)
     target = re.search(r"^targetSdkVersion:'(\d+)'", badging, re.MULTILINE)
+    code = re.search(r"^package:[^\n]*\bversionCode='([^']*)'", badging, re.MULTILINE)
+    name = re.search(r"^package:[^\n]*\bversionName='([^']*)'", badging, re.MULTILINE)
     require(package is not None and package.group(1) == package_id, "Unexpected application ID.")
+    version = parse_version(name.group(1) if name else None, code.group(1) if code else None)
     require(minimum is not None and int(minimum.group(1)) == 26, "Expected Android 8/API 26 minimum.")
     require(target is not None and int(target.group(1)) >= 36, "Expected Android API 36 or newer target.")
     require(
@@ -67,6 +81,7 @@ def parse_metadata(
         require("Android Debug" in signature, "Expected a temporary Android debug signing certificate.")
     return {
         "applicationId": package_id,
+        **version,
         "minimumSdk": int(minimum.group(1)),
         "targetSdk": int(target.group(1)),
         "debuggable": not release,
@@ -220,7 +235,7 @@ def verify_bundle(bundle: Path, bundletool: Path, package_id: str, output: Path)
     android = "{http://schemas.android.com/apk/res/android}"
     sdk, application = manifest.find("uses-sdk"), manifest.find("application")
     require(manifest.get("package") == package_id, "Unexpected AAB application ID.")
-    require(int(manifest.get(android + "versionCode", "0")) > 0, "AAB version code must be positive.")
+    version = parse_version(manifest.get(android + "versionName"), manifest.get(android + "versionCode"))
     require(sdk is not None and sdk.get(android + "minSdkVersion") == "26", "Unexpected AAB minimum SDK.")
     require(sdk is not None and int(sdk.get(android + "targetSdkVersion", "0")) >= 36, "Unexpected AAB target SDK.")
     require(application is not None and application.get(android + "debuggable", "false") == "false", "Release AAB must not be debuggable.")
@@ -234,8 +249,7 @@ def verify_bundle(bundle: Path, bundletool: Path, package_id: str, output: Path)
         "applicationId": package_id,
         "minimumSdk": 26,
         "targetSdk": int(sdk.get(android + "targetSdkVersion")),
-        "versionCode": manifest.get(android + "versionCode"),
-        "versionName": manifest.get(android + "versionName"),
+        **version,
         "debuggable": False,
         "signed": False,
         "bundletoolValidated": True,

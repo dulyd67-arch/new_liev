@@ -36,7 +36,7 @@ class SigningSecurityTests(unittest.TestCase):
             for name in names or ["base/manifest/AndroidManifest.xml"]:
                 archive.writestr(name, "synthetic test data, not a private credential")
         receipt = {"artifact": artifact, "sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
-                   "debuggable": False, "signed": False, **overrides}
+                   "debuggable": False, "signed": False, "versionName": "0.5.1", "versionCode": 6, **overrides}
         (self.directory / "verification.json").write_text(json.dumps(receipt))
         (self.directory / "source-commit.txt").write_text(COMMIT)
         return source
@@ -57,6 +57,29 @@ class SigningSecurityTests(unittest.TestCase):
         self.artifact()
         with self.assertRaisesRegex(SIGNING.VerificationError, "commit"):
             SIGNING.verified_input(self.directory, ".aab", "2" * 40)
+
+    def test_release_version_is_derived_from_both_receipts_and_normalizes_codes(self):
+        self.assertEqual(SIGNING.matching_release_version(
+            {"versionName": "0.5.1", "versionCode": "6"},
+            {"versionName": "0.5.1", "versionCode": 6}),
+            {"versionName": "0.5.1", "versionCode": 6})
+
+    def test_missing_or_malformed_release_metadata_is_rejected(self):
+        for override in [{"versionName": None}, {"versionName": ""}, {"versionName": " 0.5.1"},
+                         {"versionName": "0.5.1\n"}, {"versionCode": None}, {"versionCode": True},
+                         {"versionCode": 0}, {"versionCode": -1}, {"versionCode": "6.0"},
+                         {"versionCode": 6.0}, {"versionCode": 2_100_000_001}]:
+            with self.subTest(override=override):
+                self.artifact(**override)
+                with self.assertRaisesRegex(SIGNING.VerificationError, "version"):
+                    SIGNING.verified_input(self.directory, ".aab", COMMIT)
+
+    def test_mismatched_apk_and_aab_versions_are_rejected(self):
+        for receipt in [{"versionName": "0.5.0", "versionCode": 6},
+                        {"versionName": "0.5.1", "versionCode": 5}]:
+            with self.subTest(receipt=receipt):
+                with self.assertRaisesRegex(SIGNING.VerificationError, "versions must match"):
+                    SIGNING.matching_release_version({"versionName": "0.5.1", "versionCode": 6}, receipt)
 
     def test_debug_and_pre_signed_artifacts_are_rejected(self):
         for override in [{"debuggable": True}, {"debuggable": 0}, {"signed": True}]:
