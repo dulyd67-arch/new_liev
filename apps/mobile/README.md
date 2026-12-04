@@ -1,27 +1,29 @@
 # LiveStar for Android
 
-This Flutter Android app connects to the existing LiveStar website. Flutter
-supplies the Arabic/English shell, navigation, retry interface and studio-exit
-confirmation. An owned Kotlin WebView displays the real platform. This is a
+This Flutter Android app connects to the existing LiveStar website. An owned
+Kotlin WebView fills the available screen inside Android's safe insets. The
+app adds no top toolbar or bottom navigation bar; navigation and language
+controls belong to the website. Flutter retains Arabic/English failure and
+retry interfaces, system-back handling and studio-exit confirmation. This is a
 web-integrated client, not a separate implementation of every backend or screen.
 
 The website provides accounts, discovery, live playback, camera broadcasting,
 free promotional DU gifts, profiles and authorized administration. All build
 modes hide the experimental virtual-host destination by default; the
 unpublished phone model has not passed its response-quality checks. Do not list
-AI hosting as an available Play Store feature. The toolbar can open the current
-trusted page in the phone's browser.
+AI hosting as an available Play Store feature. The wrapper does not add a
+native shortcut to the experimental route, including in development builds.
 
-Development builds can explicitly opt in with the compile-time
-`--dart-define=LIVESTAR_AI_HOST_ENABLED=true` flag. Normal debug, profile and
-release builds keep it disabled. Do not enable it for a delivered build until
-both the deployed route and model quality are verified. Local
+The compile-time `LIVESTAR_AI_HOST_ENABLED` flag remains disabled in normal
+debug, profile and release builds. It does not create a native navigation
+entry in the current full-page layout. Do not enable experimental hosting in a
+delivered build until both the deployed route and model quality are verified. Local
 inference also needs a capable device, sufficient storage and a visible hosting
 page; it does not guarantee 24-hour operation.
 
 ## Source
 
-- lib/main.dart: Flutter application, navigation and failure states.
+- lib/main.dart: full-page Flutter host, system back and failure states.
 - lib/core/browser_bridge.dart: Flutter/native controller. No web-callable
   JavaScript bridge or authentication-token transfer.
 - lib/core/browser_config.dart: compile-time public HTTPS deployment origin.
@@ -116,8 +118,8 @@ cash earnings or withdrawals.
 
 - Only the configured HTTPS origin stays embedded. Lookalike hosts,
   credentials, other ports and local/executable schemes are refused. External
-  HTTP(S) destinations open only after a main-frame user gesture or the
-  toolbar's explicit browser action.
+  HTTP(S) destinations open only after a main-frame user gesture. The removed
+  toolbar does not change native origin or URL validation.
 - Camera/microphone grants require the exact requesting origin, current
   top-level origin, an active foreground document and actual Android OS
   permission. Stale permission results cannot survive a pause/resume cycle,

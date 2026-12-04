@@ -144,13 +144,14 @@ async function startupFixture(t, mode = 'success', { runtime = false, owner = tr
   await writeFile(join(directory, 'apps/api/dist/streams/livekit.service.js'),
     'exports.LiveKitService = class { onModuleInit() {} };');
   await writeFile(join(directory, 'bin/npm'), '#!/usr/bin/env node\n' + prelude + `
-    event('migration', {args: process.argv.slice(2)});
-    console.error('synthetic-private-deployment-output');
-    if (mode === 'migration-fail') process.exit(9);
     if (mode === 'setup-hold') {
       process.on('SIGTERM', () => { event('migration-stopped'); process.exit(0); });
       setInterval(() => {}, 1000);
     }
+    // Publish readiness only after the fixture can record a shutdown signal.
+    event('migration', {args: process.argv.slice(2)});
+    console.error('synthetic-private-deployment-output');
+    if (mode === 'migration-fail') process.exit(9);
   `, { mode: 0o700 });
   await writeFile(join(directory, 'apps/api/dist/main.js'), prelude + `
     const server = require('node:http').createServer((request, response) => {

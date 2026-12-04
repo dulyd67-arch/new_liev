@@ -41,29 +41,39 @@ void main() {
     expect(defaultAiHostEnabled, isFalse);
   });
 
-  testWidgets('default shell uses Arabic RTL and routes to the live studio', (tester) async {
-    tester.binding.platformDispatcher.localeTestValue = const Locale('ar');
-    addTearDown(tester.binding.platformDispatcher.clearLocaleTestValue);
-    await tester.pumpWidget(app());
-    await tester.pumpAndSettle();
-    expect(find.text('LiveStar'), findsOneWidget);
-    expect(Directionality.of(tester.element(find.text('اكتشف'))), TextDirection.rtl);
-    expect(find.byType(NavigationDestination), findsNWidgets(3));
-    expect(find.text('ليان'), findsNothing);
-    await tester.tap(find.text('ابدأ بثًا'));
-    await tester.pumpAndSettle();
-    expect(calls.any((call) => call.method == 'navigate' && (call.arguments as Map)['path'] == '/go-live'), isTrue);
-  });
+  for (final language in ['ar', 'en']) {
+    for (final width in [360.0, 430.0]) {
+      testWidgets('website fills safe bounds without native bars in $language at $width', (tester) async {
+        tester.binding.platformDispatcher.localeTestValue = Locale(language);
+        addTearDown(tester.binding.platformDispatcher.clearLocaleTestValue);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 800);
+        tester.view.padding = const FakeViewPadding(top: 24, bottom: 20);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetPadding);
+        await tester.pumpWidget(app());
+        await tester.pumpAndSettle();
 
-  testWidgets('explicit development opt-in keeps the experimental host route', (tester) async {
-    tester.binding.platformDispatcher.localeTestValue = const Locale('ar');
-    addTearDown(tester.binding.platformDispatcher.clearLocaleTestValue);
+        final browser = find.byType(_FakeBrowser);
+        expect(find.byType(AppBar), findsNothing);
+        expect(find.byType(NavigationBar), findsNothing);
+        expect(find.byType(NavigationDestination), findsNothing);
+        expect(find.text('LiveStar'), findsNothing);
+        expect(Directionality.of(tester.element(browser)), language == 'ar' ? TextDirection.rtl : TextDirection.ltr);
+        expect(tester.getRect(browser), Rect.fromLTRB(0, 24, width, 780));
+      });
+    }
+  }
+
+  testWidgets('development opt-in does not restore removed native navigation', (tester) async {
     await tester.pumpWidget(app(aiHostEnabled: true));
     await tester.pumpAndSettle();
-    expect(find.byType(NavigationDestination), findsNWidgets(4));
-    await tester.tap(find.text('ليان'));
-    await tester.pumpAndSettle();
-    expect(calls.any((call) => call.method == 'navigate' && (call.arguments as Map)['path'] == '/ai-host'), isTrue);
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.text('ليان'), findsNothing);
+    expect(find.text('Layan'), findsNothing);
+    expect(calls.where((call) => call.method == 'navigate'), isEmpty);
   });
 
   testWidgets('network failure offers a retry and recreates the browser', (tester) async {
@@ -79,42 +89,51 @@ void main() {
     expect(calls.where((call) => call.method == 'state').length, greaterThan(firstCount));
   });
 
-  testWidgets('disabled AI feature keeps three destinations and the profile route', (tester) async {
+  testWidgets('system back returns through native website history', (tester) async {
     tester.binding.platformDispatcher.localeTestValue = const Locale('en');
     addTearDown(tester.binding.platformDispatcher.clearLocaleTestValue);
-    await tester.pumpWidget(app(aiHostEnabled: false));
-    await tester.pumpAndSettle();
-    expect(find.byType(NavigationDestination), findsNWidgets(3));
-    expect(find.text('Layan'), findsNothing);
-    await tester.tap(find.text('Profile'));
-    await tester.pumpAndSettle();
-    expect(calls.any((call) => call.method == 'navigate' && (call.arguments as Map)['path'] == '/profile'), isTrue);
-
-    await tester.pumpWidget(const SizedBox.shrink());
     state['url'] = 'https://livestar-live-nitq.onrender.com/profile';
-    await tester.pumpWidget(app(aiHostEnabled: false));
+    state['canGoBack'] = true;
+    await tester.pumpWidget(app());
     await tester.pumpAndSettle();
-    expect(tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex, 2);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(calls.where((call) => call.method == 'back'), hasLength(1));
+    expect(find.text('Leave the studio?'), findsNothing);
   });
 
   testWidgets('leaving a hosting page requires an explicit user decision', (tester) async {
     tester.binding.platformDispatcher.localeTestValue = const Locale('en');
     addTearDown(tester.binding.platformDispatcher.clearLocaleTestValue);
     state['url'] = 'https://livestar-live-nitq.onrender.com/go-live';
+    state['canGoBack'] = true;
     await tester.pumpWidget(app());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Discover'));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('Leave the studio?'), findsOneWidget);
-    expect(calls.where((call) => call.method == 'navigate'), isEmpty);
+    expect(calls.where((call) => call.method == 'back'), isEmpty);
     await tester.tap(find.text('Stay'));
     await tester.pumpAndSettle();
-    expect(calls.where((call) => call.method == 'navigate'), isEmpty);
-    await tester.tap(find.text('Discover'));
+    expect(calls.where((call) => call.method == 'back'), isEmpty);
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Leave'));
     await tester.pumpAndSettle();
-    expect(calls.any((call) => call.method == 'navigate' && (call.arguments as Map)['path'] == '/'), isTrue);
+    expect(calls.where((call) => call.method == 'back'), hasLength(1));
+  });
+
+  testWidgets('system back exits fullscreen video before asking to leave the studio', (tester) async {
+    tester.binding.platformDispatcher.localeTestValue = const Locale('en');
+    addTearDown(tester.binding.platformDispatcher.clearLocaleTestValue);
+    state['url'] = 'https://livestar-live-nitq.onrender.com/go-live';
+    state['fullscreen'] = true;
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(calls.where((call) => call.method == 'back'), hasLength(1));
+    expect(find.text('Leave the studio?'), findsNothing);
   });
 }
 

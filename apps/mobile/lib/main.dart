@@ -100,17 +100,6 @@ class _LiveStarBrowserState extends State<LiveStarBrowser> {
   String t(String ar, String en) => widget.locale.languageCode == 'ar' ? ar : en;
   String get _path => _config.pathOf(_currentUrl);
   bool get _hosting => _config.isHostingPath(_currentUrl);
-  List<String> get _destinations => widget.aiHostEnabled
-      ? const ['/', '/go-live', '/ai-host', '/profile']
-      : const ['/', '/go-live', '/profile'];
-  int get _selectedIndex {
-    if (_path == '/go-live') return 1;
-    if (widget.aiHostEnabled && _path == '/ai-host') return 2;
-    if (_path == '/profile' || _path == '/settings' || _path.startsWith('/u/')) {
-      return widget.aiHostEnabled ? 3 : 2;
-    }
-    return 0;
-  }
 
   @override
   void dispose() {
@@ -178,15 +167,6 @@ class _LiveStarBrowserState extends State<LiveStarBrowser> {
     }
   }
 
-  Future<void> _navigate(String path) async {
-    if (_bridge == null || _path == path || !await _mayLeave()) return;
-    try {
-      await _bridge!.navigate(path);
-    } on PlatformException {
-      if (mounted) setState(() => _error = 'unavailable');
-    }
-  }
-
   Future<void> _back() async {
     if (_fullscreen && _bridge != null) {
       try {
@@ -220,55 +200,6 @@ class _LiveStarBrowserState extends State<LiveStarBrowser> {
     });
   }
 
-  Future<void> _openBrowser() async {
-    if (_bridge == null || !await _mayLeave()) return;
-    try {
-      await _bridge!.openBrowser();
-    } on PlatformException {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(t('لم يتوفر متصفح لفتح الرابط.', 'No browser is available.'))),
-        );
-      }
-    }
-  }
-
-  Future<void> _language() async {
-    final language = widget.locale.languageCode == 'ar' ? 'en' : 'ar';
-    widget.onLocale(Locale(language));
-    try {
-      await _bridge?.locale(language);
-    } on PlatformException {
-      // The site's own language control remains available while disconnected.
-    }
-  }
-
-  void _about() {
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('LiveStar'),
-        content: Text([
-          t(
-            'تطبيق متصل بمنصة LiveStar: المشاهدة والبث والهدايا DU والبروفايل والإدارة حسب صلاحيات الحساب. تحتاج الخدمات إلى الإنترنت.',
-            'Connected to LiveStar for watching, broadcasting, DU gifts, profiles and authorized administration. Internet access is required.',
-          ),
-          if (widget.aiHostEnabled)
-            t(
-              'تشغيل المقدّمة الافتراضية تجريبي ويحتاج ذاكرة كافية وبقاء التطبيق ظاهرًا؛ لا يضمن التشغيل ٢٤ ساعة.',
-              'The virtual host is experimental, needs sufficient memory and must remain in the foreground; 24-hour operation is not guaranteed.',
-            ),
-        ].join(' ')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(t('إغلاق', 'Close')),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _browser() {
     final parameters = <String, Object>{
       'baseUrl': _config.origin.toString(),
@@ -299,37 +230,7 @@ class _LiveStarBrowserState extends State<LiveStarBrowser> {
           if (!didPop) _back();
         },
         child: Scaffold(
-          appBar: _fullscreen
-              ? null
-              : AppBar(
-                  title: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.star_rounded, color: Color(0xFFE6BF7E)),
-                      const SizedBox(width: 8),
-                      Text('LiveStar', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
-                    ],
-                  ),
-                  actions: [
-                    IconButton(
-                      tooltip: t('فتح في المتصفح', 'Open in browser'),
-                      onPressed: _bridge == null ? null : _openBrowser,
-                      icon: const Icon(Icons.open_in_browser_rounded),
-                    ),
-                    IconButton(
-                      tooltip: t('تغيير اللغة', 'Change language'),
-                      onPressed: _language,
-                      icon: const Icon(Icons.translate_rounded),
-                    ),
-                    IconButton(
-                      tooltip: t('عن التطبيق', 'About the app'),
-                      onPressed: _about,
-                      icon: const Icon(Icons.info_outline_rounded),
-                    ),
-                  ],
-                ),
           body: SafeArea(
-            top: _fullscreen,
             child: Stack(
               children: [
                 Positioned.fill(child: _browser()),
@@ -380,21 +281,6 @@ class _LiveStarBrowserState extends State<LiveStarBrowser> {
               ],
             ),
           ),
-          bottomNavigationBar: _fullscreen
-              ? null
-              : NavigationBar(
-                  selectedIndex: _selectedIndex,
-                  onDestinationSelected: (index) => _navigate(
-                    _destinations[index],
-                  ),
-                  destinations: [
-                    NavigationDestination(icon: const Icon(Icons.explore_outlined), selectedIcon: const Icon(Icons.explore), label: t('اكتشف', 'Discover')),
-                    NavigationDestination(icon: const Icon(Icons.videocam_outlined), selectedIcon: const Icon(Icons.videocam), label: t('ابدأ بثًا', 'Go live')),
-                    if (widget.aiHostEnabled)
-                      NavigationDestination(icon: const Icon(Icons.auto_awesome_outlined), selectedIcon: const Icon(Icons.auto_awesome), label: t('ليان', 'Layan')),
-                    NavigationDestination(icon: const Icon(Icons.person_outline_rounded), selectedIcon: const Icon(Icons.person), label: t('حسابي', 'Profile')),
-                  ],
-                ),
         ),
       );
 }
